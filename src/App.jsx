@@ -16,6 +16,17 @@ function prefetchDetail() {
 
 const PROFILE_KEY = 'gct.profile.v1';
 
+/* 轻量路由：History API + popstate，不引第三方依赖；详情页地址 /policy-detail/:id，浏览器前进后退与刷新均可直达 */
+function parseRoute() {
+  const path = window.location.pathname;
+  const match = path.match(/^\/policy-detail\/([^/]+)$/);
+  if (match) return { name: 'detail', id: decodeURIComponent(match[1]) };
+  if (path === '/quiz') return { name: 'quiz' };
+  if (path === '/summary') return { name: 'summary' };
+  if (path === '/results') return { name: 'results' };
+  return { name: 'home' };
+}
+
 function restoreProfile() {
   try {
     const raw = sessionStorage.getItem(PROFILE_KEY);
@@ -72,11 +83,11 @@ function YesNo({label,value,onChange,help}) { return <div><Choice label={label} 
 function Header({onHome,showBack=false,onBack}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right"><span className="header-caption">找到适合你的来港路径</span>{showBack&&<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>}</div></div></header>; }
 
 export default function App() {
-  const [view,setView]=useState('home');
+  const [route,setRoute]=useState(parseRoute);
+  const view=route.name;
   const [profile,setProfile]=useState(restoreProfile);
   const [step,setStep]=useState(0);
   const [results,setResults]=useState([]);
-  const [selected,setSelected]=useState(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
   const [fieldError,setFieldError]=useState('');
@@ -97,14 +108,16 @@ export default function App() {
   /* 问卷状态保留：仅存在本标签页会话，关闭即清 */
   useEffect(()=>{try{sessionStorage.setItem(PROFILE_KEY,JSON.stringify(profile));}catch{/* 隐私模式下忽略 */}},[profile]);
   useEffect(()=>{window.scrollTo({top:0,behavior:'smooth'});},[view,step]);
-  useEffect(()=>{const onKey=e=>{if(e.key==='Escape'&&selected)setSelected(null)};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[selected]);
+  useEffect(()=>{const onPop=()=>setRoute(parseRoute());window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
   useEffect(()=>()=>{matchRef.current?.abort();parseRef.current?.abort();},[]);
 
+  const navigate=(path)=>{window.history.pushState({},'',path);setRoute(parseRoute());};
+
   const update=(key,value)=>{setProfile(p=>({...p,[key]:value}));setFieldError('');};
-  const start=(intent='')=>{setProfile(p=>({...p,intent:intent||p.intent}));setStep(intent?1:0);setView('quiz');setError('');};
-  const goHome=()=>{setSelected(null);setView('home');};
-  const back=()=>{setFieldError('');if(view==='results'){setView('summary');return}if(view==='summary'){setView('quiz');setStep(steps.length-1);return}if(view==='quiz'){if(step>0)setStep(step-1);else setView('home');}};
-  const next=()=>{const validation=validate(current,profile);if(validation){setFieldError(validation);return}setFieldError('');if(step<steps.length-1)setStep(step+1);else setView('summary');};
+  const start=(intent='')=>{setProfile(p=>({...p,intent:intent||p.intent}));setStep(intent?1:0);navigate('/quiz');setError('');};
+  const goHome=()=>navigate('/');
+  const back=()=>{setFieldError('');if(view==='detail'){window.history.back();return}if(view==='results'){navigate('/summary');setStep(steps.length-1);return}if(view==='summary'){navigate('/quiz');setStep(steps.length-1);return}if(view==='quiz'){if(step>0)setStep(step-1);else navigate('/');}};
+  const next=()=>{const validation=validate(current,profile);if(validation){setFieldError(validation);return}setFieldError('');if(step<steps.length-1)setStep(step+1);else navigate('/summary');};
 
   /* 提交后才计算：取消过时请求 + 拦截重复提交 + 超时反馈 */
   const match=useCallback(async()=>{
@@ -112,7 +125,7 @@ export default function App() {
     matchRef.current?.abort();
     const controller=new AbortController();
     matchRef.current=controller;
-    setLoading(true);setError('');setView('results');
+    setLoading(true);setError('');navigate('/results');
     try{
       const data=await matchPolicies(profile,controller.signal);
       if(controller.signal.aborted)return;
@@ -140,7 +153,7 @@ export default function App() {
       const extracted=await parseProfileFromText(describe,controller.signal);
       if(controller.signal.aborted)return;
       setProfile(p=>({...p,...extracted}));
-      setStep(0);setView('summary');setParseState({loading:false,error:''});
+      setStep(0);navigate('/summary');setParseState({loading:false,error:''});
     }catch(e){
       if(controller.signal.aborted)return;
       setParseState({loading:false,error:e?.message||'提取失败'});
@@ -148,10 +161,10 @@ export default function App() {
       if(parseRef.current===controller)parseRef.current=null;
     }
   };
-  const edit=(target)=>{const idx=steps.indexOf(target);setStep(Math.max(0,idx));setView('quiz');};
-  const supplement=()=>{const nextProfile={...profile,exploreTalent:true};setProfile(nextProfile);setSelected(null);setStep(stepsFor(nextProfile).indexOf('talent'));setView('quiz');};
+  const edit=(target)=>{const idx=steps.indexOf(target);setStep(Math.max(0,idx));navigate('/quiz');};
+  const supplement=()=>{const nextProfile={...profile,exploreTalent:true};setProfile(nextProfile);setStep(stepsFor(nextProfile).indexOf('talent'));navigate('/quiz');};
 
-  return <><Header onHome={goHome} showBack={view!=='home'} onBack={selected?()=>setSelected(null):back}/>    {view==='home'&&<main className="home"><div className="home-grid"><section className="home-copy"><div className="eyebrow"><span className="eyebrow-line"/> 香港政策导航</div><h1>看清政策，<br/><em>找到来港的方向。</em></h1><button className="primary home-cta" onClick={()=>start()}>开始匹配 <ArrowRight size={19}/></button></section><div className="home-art" aria-hidden="true"><div className="art-ring ring-one"/><div className="art-ring ring-two"/><div className="art-ring ring-three"/><div className="art-panel"><div className="panel-top"><span className="panel-symbol">港</span><span>把复杂的政策<br/>理成清晰的路</span></div><div className="panel-path"><i/><i/><i/></div><div className="panel-bottom"><span>你的情况</span><span>适用政策</span><span>下一步</span></div></div><div className="art-stamp">01 — 03<br/>一步一步来</div></div></div><section className="describe-section"><div><Sparkles size={22}/><span>也可以用自己的话描述情况</span></div><div className="describe-row"><input aria-label="描述你的情况" value={describe} onFocus={prefetchAi} onChange={e=>setDescribe(e.target.value)} placeholder="例如：我在香港读硕士，今年毕业，还没有拿到工作邀请"/><button onClick={parse} disabled={parseState.loading}>{parseState.loading?'整理中':'帮我整理'}</button></div>{parseState.error&&<p className="inline-error" role="alert">{parseState.error}</p>}</section></main>}
+  return <><Header onHome={goHome} showBack={view!=='home'} onBack={back}/>    {view==='home'&&<main className="home"><div className="home-grid"><section className="home-copy"><div className="eyebrow"><span className="eyebrow-line"/> 香港政策导航</div><h1>看清政策，<br/><em>找到来港的方向。</em></h1><button className="primary home-cta" onClick={()=>start()}>开始匹配 <ArrowRight size={19}/></button></section><div className="home-art" aria-hidden="true"><div className="art-ring ring-one"/><div className="art-ring ring-two"/><div className="art-ring ring-three"/><div className="art-panel"><div className="panel-top"><span className="panel-symbol">港</span><span>把复杂的政策<br/>理成清晰的路</span></div><div className="panel-path"><i/><i/><i/></div><div className="panel-bottom"><span>你的情况</span><span>适用政策</span><span>下一步</span></div></div><div className="art-stamp">01 — 03<br/>一步一步来</div></div></div><section className="describe-section"><div><Sparkles size={22}/><span>也可以用自己的话描述情况</span></div><div className="describe-row"><input aria-label="描述你的情况" value={describe} onFocus={prefetchAi} onChange={e=>setDescribe(e.target.value)} placeholder="例如：我在香港读硕士，今年毕业，还没有拿到工作邀请"/><button onClick={parse} disabled={parseState.loading}>{parseState.loading?'整理中':'帮我整理'}</button></div>{parseState.error&&<p className="inline-error" role="alert">{parseState.error}</p>}</section></main>}
     {view==='quiz'&&<main className="flow-layout"><aside className="flow-side"><div className="side-inner"><span className="side-kicker">个人情况</span><div className="side-number">{String(step+1).padStart(2,'0')}<span> / {String(steps.length).padStart(2,'0')}</span></div><h2>{stepTitle[current]}</h2>{stepSub[current]&&<p>{stepSub[current]}</p>}<div className="side-progress" aria-label={`进度 ${step+1}/${steps.length}`}><span style={{width:`${(step+1)/steps.length*100}%`}}/></div></div></aside><section className="form-area"><div className="form-inner"><div className="mobile-progress">步骤 {step+1} / {steps.length}<div><span style={{width:`${(step+1)/steps.length*100}%`}}/></div></div><h2 className="mobile-title">{stepTitle[current]}</h2>{stepSub[current]&&<p className="mobile-sub">{stepSub[current]}</p>}<div className="step-content" key={current}>
       {current==='intent'&&<Choice label="最想解决什么？" value={profile.intent} onChange={v=>update('intent',v)} options={Object.entries(labels.intent)}/>}
       {current==='basics'&&<><Input label="你的年龄" value={profile.age} type="number" min="16" max="100" placeholder="例如 25" onChange={v=>update('age',v)} suffix="岁"/><Select label="你目前在哪里？" value={profile.location} onChange={v=>update('location',v)} options={Object.entries(labels.location)}/><Select label="你的居民身份" value={profile.residency} onChange={v=>update('residency',v)} options={Object.entries(labels.residency)}/><NationalitySelect label="你的国籍 / 地区" value={profile.nationality} onChange={v=>update('nationality',v)}/><Select label="你目前在香港的身份" value={profile.hkStatus} onChange={v=>update('hkStatus',v)} options={Object.entries(labels.hkStatus)}/></>}
@@ -162,8 +175,8 @@ export default function App() {
       {current==='talent'&&<><div className="section-note accent-note">高才通申请时不要求先有香港聘用。这里进一步核对 A／B／C 类线索。</div><YesNo label="你的学士学位由高才通合资格大学颁授吗？" value={profile.eligibleUniversity} onChange={v=>update('eligibleUniversity',v)}/><YesNo label="你的学士学位在近五年颁授吗？" value={profile.recentBachelor} onChange={v=>update('recentBachelor',v)}/><YesNo label="你是香港全日制经本地评审学士课程的非本地毕业生吗？" value={profile.hkBachelor} onChange={v=>update('hkBachelor',v)}/><Choice label="申请前一年的全年收入是否达到250万港元或等值外币？" value={profile.income} onChange={v=>update('income',v)} options={Object.entries(labels.income)}/></>}
     </div>{fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}<div className="form-actions"><button className="text-button" onClick={back}><ArrowLeft size={17}/> 上一步</button><button className="primary" onClick={next}>{step===steps.length-1?'确认个人情况':'继续'} <ArrowRight size={18}/></button></div></div></section></main>}
     {view==='summary'&&<main className="summary-page"><div className="page-intro"><h1>这些情况准确吗？</h1></div><div className="summary-card"><div className="summary-head"><span>个人情况</span><button onClick={()=>edit('intent')}>修改目标 <ChevronRight size={16}/></button></div><div className="summary-main"><div className="summary-goal">{labels.intent[profile.intent]||'尚未选择目标'}</div><div className="summary-grid">{summaryFields(profile).map(({key,value,step:target})=><button key={key} className="summary-item" onClick={()=>edit(target)}><span>{fieldNames[key]}</span><strong>{value}</strong><ChevronRight size={15}/></button>)}</div></div></div><div className="summary-actions"><button className="text-button" onClick={back}><ArrowLeft size={17}/> 返回修改</button><button className="primary" onClick={match} disabled={loading}>{loading?'核对中':'查看匹配结果'} <ArrowRight size={18}/></button></div></main>}
-    {view==='results'&&<main className="results-page"><div className="results-top"><div><span className="small-kicker">你的政策导航</span><h1>{!loading&&!error&&results.length&&results.every(r=>r.status==='ineligible')?<>先看清原因，<br/>再找下一步。</>:<>值得看的路径，<br/>在这里。</>}</h1></div><div className="profile-pill"><span>{labels.intent[profile.intent]||'来港探索'}</span><button onClick={()=>setView('summary')}>修改个人情况 <ChevronRight size={16}/></button></div></div>{loading&&<div className="loading-list" aria-live="polite"><div className="spinner"/> 正在逐项核对政策条件…</div>}{error&&<div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法获取结果</h2><p>{error}</p><button className="primary" onClick={match}>重试 <RotateCcw size={17}/></button></div>}{!loading&&!error&&<Results results={results} onDetail={setSelected} onEdit={()=>setView('summary')} onRematch={match}/>}</main>}
-    {selected&&<ChunkBoundary onClose={()=>setSelected(null)}><Suspense fallback={<div className="drawer-backdrop" aria-hidden="true"><section className="detail-drawer"><div className="drawer-header"><span>政策详情</span></div><div className="drawer-scroll"><p className="detail-reason">正在打开详情…</p></div></section></div>}><PolicyDetail result={selected} profile={profile} onClose={()=>setSelected(null)} onSupplement={supplement} onEdit={()=>{setSelected(null);setView('summary')}}   /></Suspense></ChunkBoundary>}
+    {view==='results'&&<main className="results-page"><div className="results-top"><div><span className="small-kicker">你的政策导航</span><h1>{!loading&&!error&&results.length&&results.every(r=>r.status==='ineligible')?<>先看清原因，<br/>再找下一步。</>:<>值得看的路径，<br/>在这里。</>}</h1></div><div className="profile-pill"><span>{labels.intent[profile.intent]||'来港探索'}</span><button onClick={()=>navigate('/summary')}>修改个人情况 <ChevronRight size={16}/></button></div></div>{loading&&<div className="loading-list" aria-live="polite"><div className="spinner"/> 正在逐项核对政策条件…</div>}{error&&<div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法获取结果</h2><p>{error}</p><button className="primary" onClick={match}>重试 <RotateCcw size={17}/></button></div>}{!loading&&!error&&<Results results={results} onDetail={(r)=>navigate('/policy-detail/'+encodeURIComponent(r.id))} onEdit={()=>navigate('/summary')} onRematch={match}/>}</main>}
+    {view==='detail'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开详情…</p></main>}><PolicyDetail policyId={route.id} result={results.find(r=>r.id===route.id)||null} profile={profile} onSupplement={supplement} onEdit={()=>navigate('/summary')}/></Suspense></ChunkBoundary>}
   </>;
 }
 
@@ -173,7 +186,7 @@ class ChunkBoundary extends React.Component {
   static getDerivedStateFromError(){ return {failed:true}; }
   render(){
     if(!this.state.failed) return this.props.children;
-    return <div className="drawer-backdrop"><section className="detail-drawer"><div className="drawer-header"><span>政策详情</span><button onClick={this.props.onClose} aria-label="关闭">×</button></div><div className="drawer-scroll"><p className="detail-reason">详情模块没有加载成功，通常是页面版本已更新。刷新后即可继续。</p><p><button className="primary" onClick={()=>{const s=location.search;location.replace(location.pathname+s+(s?'&':'?')+'v='+Date.now())}}>刷新页面</button></p></div></section></div>;
+    return <main className="policy-page"><p className="detail-reason">详情模块没有加载成功，通常是页面版本已更新。刷新后即可继续。</p><p><button className="primary" onClick={()=>{const s=location.search;location.replace(location.pathname+s+(s?'&':'?')+'v='+Date.now())}}>刷新页面</button></p></main>;
   }
 }
 

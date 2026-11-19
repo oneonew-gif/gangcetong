@@ -126,7 +126,7 @@ export function createApp({ serveStatic = true } = {}) {
     const coarse = { intent: ['study', 'stay', 'work'].includes(profile.intent) ? profile.intent : '' };
     try {
       const { query, results, cached } = await searchExperiences(policy, coarse);
-      res.json({ available: true, cached, query, results: results.slice(0, 3) });
+      res.json({ available: true, cached, query, results: results.slice(0, 10) });
     } catch (error) {
       const reason = ['not_configured', 'zhihu_auth', 'zhihu_rate_limited', 'zhihu_error', 'timeout', 'network'].includes(error?.code) ? error.code : 'zhihu_error';
       res.json({ available: false, reason });
