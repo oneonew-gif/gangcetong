@@ -73,10 +73,12 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, expPage]);
 
-  /* 流式增量渲染，边收边显示 */
-  const ask = async () => {
+  /* 流式增量渲染，边收边显示；支持预设问题直接提问 */
+  const ask = async (q) => {
     if (asking) return;
-    if (!question.trim()) { setAskError('先写下你的问题。'); return; }
+    const text = typeof q === 'string' ? q : question;
+    if (!text.trim()) { setAskError('先写下你的问题。'); return; }
+    if (typeof q === 'string') setQuestion(q);
     askRef.current?.abort();
     const controller = new AbortController();
     askRef.current = controller;
@@ -85,7 +87,7 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
       await askPolicyStream({
         policy,
         match: result,
-        question,
+        question: text,
         signal: controller.signal,
         onDelta: (chunk) => setAnswer((prev) => prev + chunk)
       });
@@ -179,10 +181,18 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     <div className="detail-route">当前核对路径 <strong>{result.route}</strong></div>
     {result.id === 'ttps' && result.status === 'needs_info' && <button className="supplement-button" onClick={onSupplement}>补充高才通资料 <ArrowRight size={17}/></button>}
 
+    <div className="detail-grid">
     <section className="detail-section">
       <div className="section-heading"><h3>条件逐项对照</h3><button onClick={onEdit}>修改资料 <ChevronRight size={16}/></button></div>
       <div className="check-list">{result.checks.map((check, i) => <div className="check-row" key={`${check.label}-${i}`}><span className={`check-symbol ${check.status}`}>{check.status === 'met' ? '✓' : check.status === 'unmet' ? '×' : '?'}</span><div><strong>{check.label}</strong><small>{check.detail}</small></div><span className={`check-state ${check.status}`}>{checkText[check.status]}</span></div>)}</div>
     </section>
+
+    <section className="detail-section exp-section">
+      <div className="section-heading"><h3>相关经验</h3>{expState === 'collapsed' ? <button onClick={openExperiences}>展开查看 <ChevronDown size={16}/></button> : <button onClick={() => setExpPage(true)}>整页查看 <ArrowRight size={15}/></button>}</div>
+      {expState === 'collapsed' && <p className="exp-hint">展开后按需检索知乎上的公开经验，仅供参考，不改变匹配结果。</p>}
+      {expState !== 'collapsed' && !expPage && <p className="exp-hint">相关经验已在整页打开，点击右上角「整页查看」返回浏览。</p>}
+    </section>
+    </div>
 
     {policy && <section className="detail-section"><h3>下一步怎么做</h3><ol className="next-list">{policy.next.map((s, i) => <li key={i}><span>{String(i + 1).padStart(2, '0')}</span><p>{s}</p></li>)}</ol><div className="material-box"><strong>可以先准备</strong><p>{policy.materials.join(' · ')}</p></div></section>}
 
@@ -191,15 +201,9 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
       {policy ? <><a href={policy.source} target="_blank" rel="noopener noreferrer">{policy.official} <ExternalLink size={16}/></a><p>最近核对：{policy.verifiedOn || result.verifiedOn} · {policy.effectiveNote}</p></> : <p>{policyError || '正在加载政策原文…'}</p>}
     </section>
 
-    <section className="detail-section exp-section">
-      <div className="section-heading"><h3>相关经验</h3>{expState === 'collapsed' ? <button onClick={openExperiences}>展开查看 <ChevronDown size={16}/></button> : <button onClick={() => setExpPage(true)}>整页查看 <ArrowRight size={15}/></button>}</div>
-      {expState === 'collapsed' && <p className="exp-hint">展开后按需检索知乎上的公开经验，仅供参考，不改变匹配结果。</p>}
-      {expState !== 'collapsed' && !expPage && <p className="exp-hint">相关经验已在整页打开，点击右上角「整页查看」返回浏览。</p>}
-    </section>
-
     <section className="detail-section ai-section">
-      <div className="ai-heading"><Sparkles size={19}/><h3>针对这项政策追问</h3></div>
-      {aiState === 'ready' ? <><div className="ask-row"><input value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask(); }} aria-label="向 AI 提问" placeholder="例如：我的毕业时间怎么算？"/><button onClick={ask} disabled={asking || !policy}>{asking ? '回答中' : '提问'}</button></div>{askError && <p className="inline-error" role="alert">{askError}</p>}{answer && <div className="ai-answer" aria-live="polite">{answer}</div>}</> : <div className="ai-unavailable"><CircleHelp size={18}/><span>{aiHint}你仍可查看上方规则结果和官方来源。</span></div>}
+      <div className="ai-heading"><Sparkles size={19}/><h3>你想了解什么</h3></div>
+      {aiState === 'ready' ? <><div className="exp-chips"><button onClick={() => ask('我还需要准备什么材料？')} disabled={asking}>我还需要准备什么材料？</button><button onClick={() => ask('审批时间大概多久？')} disabled={asking}>审批时间大概多久？</button></div><div className="ask-row"><input value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask(); }} aria-label="向 AI 提问" placeholder="写下你想了解的问题…"/><button onClick={() => ask()} disabled={asking || !policy}>{asking ? '回答中' : '提问'}</button></div>{askError && <p className="inline-error" role="alert">{askError}</p>}{answer && <div className="ai-answer" aria-live="polite">{answer}</div>}</> : <div className="ai-unavailable"><CircleHelp size={18}/><span>{aiHint}你仍可查看上方规则结果和官方来源。</span></div>}
     </section>
   </div></section></div></>;
 }
