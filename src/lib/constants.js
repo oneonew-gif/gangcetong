@@ -17,7 +17,7 @@ export const checkText = {met:'已满足',unknown:'待确认',unmet:'未满足'}
 export const fieldNames = {age:'年龄',location:'目前所在地',residency:'居民身份',nationality:'国籍 / 地区',nationalityGroup:'国籍类别',hkStatus:'目前在港身份',education:'最高学历',nonLocalStudent:'非本地学生身份',hkAccredited:'香港认可课程',courseYear:'至少一个学年',graduationDate:'毕业日期',jobOffer:'香港聘用通知',jobRelevant:'工作与背景相关',jobDegreeLevel:'学位级别职位',marketSalary:'市场薪酬',localTalentGap:'本地招聘情况',experienceYears:'近五年工作经验',eligibleUniversity:'合资格大学学士学位',recentBachelor:'近五年学士毕业',hkBachelor:'香港本地学士课程',income:'上一年收入',admissionOffer:'香港院校录取',eligibleCourse:'合资格课程',sponsor:'在港保证人',financialProof:'经济证明'};
 
 export const stepTitle = {intent:'你想在香港做什么？',basics:'先了解你的情况',study:'关于你的来港学习计划',education:'你的学历背景',graduate:'关于在港学习与毕业',work:'工作机会与经历',talent:'再看看人才计划',summary:'确认你的个人情况'};
-export const stepSub = {intent:'选最接近当前目标的一项，之后可以修改。',basics:'这些信息用于区分适用的入境路径。',study:'先核对录取、课程和申请所需条件。',education:'我们只问与首批政策有关的学历信息。',graduate:'这会影响 IANG 应届与非应届类别。',work:'职位和聘用条件会影响就业政策。',talent:'高才通有几条不同路径，按你的情况核对。',summary:'确认后，系统会根据规则逐项核对。'};
+export const stepSub = {education:'我们只问与首批政策有关的学历信息。',graduate:'这会影响 IANG 应届与非应届类别。',work:'职位和聘用条件会影响就业政策。',talent:'高才通有几条不同路径，按你的情况核对。',summary:'确认后，系统会根据规则逐项核对。'};
 
 export function stepsFor(p) {
   const steps = ['intent','basics'];
