@@ -30,7 +30,7 @@ function Select({label,value,options,onChange}) { return <label className="field
 function Input({label,value,onChange,type='text',placeholder='',min,max,suffix,inputMode}) { return <label className="field"><span className="field-label">{label}</span><span className="input-wrap"><input type={type} inputMode={inputMode} value={value} min={min} max={max} placeholder={placeholder} onChange={e=>onChange(e.target.value)}/>{suffix&&<span>{suffix}</span>}</span></label>; }
 function YesNo({label,value,onChange,help}) { return <div><Choice label={label} value={value} onChange={onChange} options={Object.entries(labels.yesNo)} compact/>{help&&<p className="field-help">{help}</p>}</div>; }
 function Header({onHome,showBack=false,onBack}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right"><span className="header-caption">找到适合你的来港路径</span>{showBack&&<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>}</div></div></header>; }
-function Footer() {return <footer className="site-footer"><span>港策通 · 根据官方资料进行初步筛选</span><span>最终申请结果以香港入境事务处决定为准</span></footer>}
+function Footer() {return <footer className="site-footer"><span>港策通 · 根据官方资料进行初步筛选</span><span>免费试用 · 禁止商用</span><span>最终申请结果以香港入境事务处决定为准</span></footer>}
 
 export default function App() {
   const [view,setView]=useState('home');

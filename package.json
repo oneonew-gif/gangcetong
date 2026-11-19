@@ -2,6 +2,8 @@
   "name": "gangcetong-mvp",
   "private": true,
   "version": "0.1.0",
+  "description": "港策通：香港入境与人才政策的初步筛选工具（免费试用，禁止商用）",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
