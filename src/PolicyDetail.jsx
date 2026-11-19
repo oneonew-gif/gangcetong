@@ -44,7 +44,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
   const expAbortRef = useRef(null);
   const expAskRef = useRef(null);
 
-  const EXP_FOLLOWUPS = ['这些经历对我有什么参考价值？', '有哪些情况与我不同？', '我下一步应该确认什么？'];
+  const EXP_FOLLOWUPS = ['这些经历对我有什么参考价值？', '有哪些情况与我不同？'];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -179,7 +179,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     {(item.author || item.date) && <span className="exp-meta">{[item.author, item.date].filter(Boolean).join(' · ')}</span>}
   </a>;
 
-  /* 相关经验正文：进入页面即平铺，默认前 3 条；超过 3 条时提供「查看全部 / 收起」原地展开 */
+  /* 相关经验正文：进页即平铺卡片，提问入口统一收敛到底部「你想了解什么」板块 */
   const expBody = <>
     {(expState === 'loading' || expState === 'disabled' || expState === 'empty') && <p className="exp-hint">{expState === 'loading' ? '正在搜索相关经验…' : '暂无相关经验'}</p>}
     {expState === 'error' && <><p className="inline-error" role="alert">{expError}</p><button className="exp-retry" onClick={() => loadExperiences(result.id)}>重试</button></>}
@@ -187,10 +187,6 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
       <div className="exp-list">{visibleItems.map(expCard)}</div>
       {expExpanded && extraItems.length > 0 && <div className="exp-more">{extraItems.map(expCard)}</div>}
       {expItems.length > EXP_PREVIEW_COUNT && <button className="exp-toggle" onClick={() => setExpExpanded(e => !e)}>{expExpanded ? '收起' : `查看全部相关经验 (共 ${expItems.length} 条)`}</button>}
-      <div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking}>{q}</button>)}</div>
-      <div className="ask-row exp-ask-row"><input value={expQuestion} onChange={e => setExpQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') askExperience(); }} aria-label="基于相关经验提问" placeholder="基于这些经验继续追问"/><button onClick={() => askExperience()} disabled={expAsking}>{expAsking ? '回答中' : '提问'}</button></div>
-      {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
-      {expAnswer && <div className="ai-answer" aria-live="polite">{expAnswer}</div>}
     </>}
   </>;
 
@@ -216,11 +212,18 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     </section>
     </div>
 
-    {policy && <section className="detail-section"><h3>下一步怎么做</h3><ol className="next-list">{policy.next.map((s, i) => <li key={i}><span>{String(i + 1).padStart(2, '0')}</span><p>{s}</p></li>)}</ol><div className="material-box"><strong>可以先准备</strong><p>{policy.materials.join(' · ')}</p></div></section>}
-
     <section className="detail-section ai-section">
       <div className="ai-heading"><Sparkles size={19}/><h3>你想了解什么</h3></div>
-      {aiState === 'ready' ? <><div className="exp-chips"><button onClick={() => ask('我还需要准备什么材料？')} disabled={asking}>我还需要准备什么材料？</button><button onClick={() => ask('审批时间大概多久？')} disabled={asking}>审批时间大概多久？</button></div><div className="ask-row"><input value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask(); }} aria-label="向 AI 提问" placeholder="写下你想了解的问题…"/><button onClick={() => ask()} disabled={asking || !policy}>{asking ? '回答中' : '提问'}</button></div>{askError && <p className="inline-error" role="alert">{askError}</p>}{answer && <div className="ai-answer" aria-live="polite">{answer}</div>}</> : <div className="ai-unavailable"><CircleHelp size={18}/><span>{aiHint}你仍可查看上方规则结果。</span></div>}
+      {aiState === 'ready' ? <>
+        <div className="ai-chip-group"><span>关于经验</span><div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking || asking}>{q}</button>)}</div></div>
+        <div className="ai-chip-group"><span>关于政策</span><div className="exp-chips"><button onClick={() => ask('我下一步要准备什么资料？')} disabled={asking || expAsking}>我下一步要准备什么资料</button><button onClick={() => ask('审批时间大概多久？')} disabled={asking || expAsking}>审批时间大概多久</button></div></div>
+        <div className="ask-row ai-ask-row"><textarea value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} aria-label="向 AI 提问" placeholder="写下你想了解的问题…"/><button onClick={() => ask()} disabled={asking || expAsking || !policy}>{asking ? '回答中' : '提问'}</button></div>
+        {expAsking && <div className="ai-busy" aria-live="polite">正在结合相关经验回答…</div>}
+        {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
+        {expAnswer && <div className="ai-answer" aria-live="polite">{expAnswer}</div>}
+        {askError && <p className="inline-error" role="alert">{askError}</p>}
+        {answer && <div className="ai-answer" aria-live="polite">{answer}</div>}
+      </> : <div className="ai-unavailable"><CircleHelp size={18}/><span>{aiHint}你仍可查看上方规则结果。</span></div>}
     </section>
   </main>;
 }
