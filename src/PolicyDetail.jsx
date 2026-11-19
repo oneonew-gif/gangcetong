@@ -16,8 +16,9 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
   const [asking, setAsking] = useState(false);
   const askRef = useRef(null);
 
-  /* 相关经验：collapsed 状态下不发任何请求；按政策缓存已拉取结果，避免重复请求 */
+  /* 相关经验：collapsed 状态下不发任何请求；按政策缓存已拉取结果，避免重复请求；展开后以整页视图呈现 */
   const [expState, setExpState] = useState('collapsed');
+  const [expPage, setExpPage] = useState(false);
   const [expItems, setExpItems] = useState([]);
   const [expError, setExpError] = useState('');
   const [expQuestion, setExpQuestion] = useState('');
@@ -47,10 +48,11 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     return () => { alive = false; };
   }, []);
 
-  /* 切换政策时恢复该政策已缓存的经验结果，或回到收起状态 */
+  /* 切换政策时恢复该政策已缓存的经验结果，或回到收起状态；整页视图随之关闭 */
   useEffect(() => {
     const cached = expCacheRef.current[result.id];
     setExpState(cached ? cached.state : 'collapsed');
+    setExpPage(false);
     setExpItems(cached?.items || []);
     setExpError('');
     setExpQuestion('');
@@ -64,10 +66,12 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     expAskRef.current?.abort();
   }, []);
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { if (expPage) setExpPage(false); else onClose(); }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, expPage]);
 
   /* 流式增量渲染，边收边显示 */
   const ask = async () => {
@@ -143,7 +147,32 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
   const view = policy ? { ...policy, ...result } : result;
   const aiHint = aiState === 'ready' ? '' : aiState === 'checking' ? '正在连接 AI…' : aiState === 'empty' ? '当前应用没有可用的 AI 模型。' : 'AI 暂时不可用，请稍后重试。';
 
-  return <div className="drawer-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><section className="detail-drawer" role="dialog" aria-modal="true" aria-label={view.name}><div className="drawer-header"><span>政策详情</span><button onClick={onClose} aria-label="关闭详情"><X size={21}/></button></div><div className="drawer-scroll">
+  /* 展开入口：首次点击发起检索并进入整页视图；之后只开视图，不重复请求 */
+  const openExperiences = () => { setExpPage(true); if (expState === 'collapsed') loadExperiences(); };
+
+  /* 经验正文（抽屉与整页视图共用同一份渲染，避免状态不同步） */
+  const expBody = <>
+    {(expState === 'loading' || expState === 'disabled' || expState === 'empty') && <p className="exp-hint">{expState === 'loading' ? '正在搜索相关经验…' : '暂无相关经验'}</p>}
+    {expState === 'error' && <><p className="inline-error" role="alert">{expError}</p><button className="exp-retry" onClick={loadExperiences}>重试</button></>}
+    {expState === 'ready' && <>
+      <div className="exp-list">{expItems.map((item, i) => <a className="exp-item" key={i} href={item.url} target="_blank" rel="noopener noreferrer">
+        <span className="exp-title">{item.title}</span>
+        <span className="exp-excerpt">{item.excerpt}</span>
+        {(item.author || item.date) && <span className="exp-meta">{[item.author, item.date].filter(Boolean).join(' · ')}</span>}
+      </a>)}</div>
+      <div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking}>{q}</button>)}</div>
+      <div className="ask-row exp-ask-row"><input value={expQuestion} onChange={e => setExpQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') askExperience(); }} aria-label="基于相关经验提问" placeholder="基于这些经验继续追问"/><button onClick={() => askExperience()} disabled={expAsking}>{expAsking ? '回答中' : '提问'}</button></div>
+      {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
+      {expAnswer && <div className="ai-answer" aria-live="polite">{expAnswer}</div>}
+    </>}
+  </>;
+
+  return <>
+  {expPage && <div className="exp-page-backdrop" role="dialog" aria-modal="true" aria-label={`相关经验：${view.name}`}><div className="exp-page">
+    <div className="exp-page-head"><button onClick={() => setExpPage(false)}><ChevronRight size={16} style={{transform:'rotate(180deg)'}}/> 返回政策详情</button><span>相关经验 · {view.name}</span></div>
+    <div className="exp-page-body">{expBody}</div>
+  </div></div>}
+  <div className="drawer-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><section className="detail-drawer" role="dialog" aria-modal="true" aria-label={view.name}><div className="drawer-header"><span>政策详情</span><button onClick={onClose} aria-label="关闭详情"><X size={21}/></button></div><div className="drawer-scroll">
     <span className={`status ${result.status}`}><i>{statusIcon[result.status]}</i>{statusText[result.status]}</span>
     <h2>{view.name}</h2>
     <p className="detail-reason">{result.reason}</p>
@@ -163,26 +192,14 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     </section>
 
     <section className="detail-section exp-section">
-      <div className="section-heading"><h3>相关经验</h3>{expState === 'collapsed' && <button onClick={loadExperiences}>展开查看 <ChevronDown size={16}/></button>}</div>
+      <div className="section-heading"><h3>相关经验</h3>{expState === 'collapsed' ? <button onClick={openExperiences}>展开查看 <ChevronDown size={16}/></button> : <button onClick={() => setExpPage(true)}>整页查看 <ArrowRight size={15}/></button>}</div>
       {expState === 'collapsed' && <p className="exp-hint">展开后按需检索知乎上的公开经验，仅供参考，不改变匹配结果。</p>}
-      {(expState === 'loading' || expState === 'disabled' || expState === 'empty') && <p className="exp-hint">{expState === 'loading' ? '正在搜索相关经验…' : '暂无相关经验'}</p>}
-      {expState === 'error' && <><p className="inline-error" role="alert">{expError}</p><button className="exp-retry" onClick={loadExperiences}>重试</button></>}
-      {expState === 'ready' && <>
-        <div className="exp-list">{expItems.map((item, i) => <a className="exp-item" key={i} href={item.url} target="_blank" rel="noopener noreferrer">
-          <span className="exp-title">{item.title}</span>
-          <span className="exp-excerpt">{item.excerpt}</span>
-          {(item.author || item.date) && <span className="exp-meta">{[item.author, item.date].filter(Boolean).join(' · ')}</span>}
-        </a>)}</div>
-        <div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking}>{q}</button>)}</div>
-        <div className="ask-row exp-ask-row"><input value={expQuestion} onChange={e => setExpQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') askExperience(); }} aria-label="基于相关经验提问" placeholder="基于这些经验继续追问"/><button onClick={() => askExperience()} disabled={expAsking}>{expAsking ? '回答中' : '提问'}</button></div>
-        {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
-        {expAnswer && <div className="ai-answer" aria-live="polite">{expAnswer}</div>}
-      </>}
+      {expState !== 'collapsed' && !expPage && <p className="exp-hint">相关经验已在整页打开，点击右上角「整页查看」返回浏览。</p>}
     </section>
 
     <section className="detail-section ai-section">
       <div className="ai-heading"><Sparkles size={19}/><h3>针对这项政策追问</h3></div>
       {aiState === 'ready' ? <><div className="ask-row"><input value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask(); }} aria-label="向 AI 提问" placeholder="例如：我的毕业时间怎么算？"/><button onClick={ask} disabled={asking || !policy}>{asking ? '回答中' : '提问'}</button></div>{askError && <p className="inline-error" role="alert">{askError}</p>}{answer && <div className="ai-answer" aria-live="polite">{answer}</div>}</> : <div className="ai-unavailable"><CircleHelp size={18}/><span>{aiHint}你仍可查看上方规则结果和官方来源。</span></div>}
     </section>
-  </div></section></div>;
+  </div></section></div></>;
 }
