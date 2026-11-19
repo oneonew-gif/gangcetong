@@ -29,9 +29,27 @@ function inlineEntryCss() {
   };
 }
 
+/* 开发时把 Express 应用挂进 Vite dev server：
+   页面、HMR、/api 全在同一个端口、同一个进程里。
+   这样 `npm run dev` 只需要一条纯 vite 命令（不经过 shell、不需要并发的第二个进程）。 */
+function devApi() {
+  return {
+    name: 'dev-api',
+    apply: 'serve',
+    async configureServer(server) {
+      try { if (fs.existsSync('.env')) process.loadEnvFile('.env'); } catch { /* 环境变量可选 */ }
+      const { createApp } = await import('./server/app.js');
+      const api = createApp({ serveStatic: false });
+      server.middlewares.use((req, res, next) => {
+        if (!req.url || !req.url.startsWith('/api/')) return next();
+        api(req, res, next);
+      });
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [inlineEntryCss()],
-  server: { proxy: { '/api': 'http://127.0.0.1:3000' } },
+  plugins: [devApi(), inlineEntryCss()],
   build: {
     outDir: 'dist',
     target: ['es2019', 'safari13'],

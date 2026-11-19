@@ -35,7 +35,7 @@
 
 ```bash
 npm install
-npm run dev          # 前端 http://127.0.0.1:5173，后端 http://127.0.0.1:3000
+npm run dev          # 打开 http://127.0.0.1:5173（页面与 /api 同端口）
 ```
 
 生产模式：
@@ -46,15 +46,14 @@ npm start            # 读取 dist/，默认监听 0.0.0.0:3000
 npm test             # 规则引擎与接口测试
 ```
 
-`npm run dev` 不经过 shell，由 `scripts/dev.mjs` 用 Node 编排前后端两个子进程（Vite 只监听 127.0.0.1，`/api` 反代到 3000）。
+`npm run dev` 只有一条纯 `vite` 命令（不经过 shell）。开发时 Express 应用由 `server/app.js` 的 `createApp()` 以中间件形式挂进 Vite dev server，页面、HMR 与 `/api` 共用一个 127.0.0.1:5173 端口，不需要并发的第二个进程。
 
 ## 环境变量
 
 | 变量 | 说明 |
 | --- | --- |
-| `PORT` | 服务端端口，默认 `3000` |
+| `PORT` | `npm start` 的监听端口，默认 `3000`（`npm run dev` 用 Vite 的 5173，不读此变量） |
 | `HOST` | 监听地址，默认 `0.0.0.0`；只允许本机访问可设 `127.0.0.1` |
-| `VITE_PORT` | 开发时前端端口，默认 `5173` |
 | `ZHIHU_ACCESS_SECRET` | 知乎开放平台 Access Secret，**仅服务端使用**，未配置时「相关经验」自动停用 |
 
 见 `.env.example`。不要把任何密钥写进前端代码或提交进仓库。
@@ -71,12 +70,12 @@ src/
   lib/cloud.js          WorkBuddy 云服务客户端（含模型目录与错误码映射）
   lib/ai.js             提示词与流式收集（懒加载）
 server/
-  index.js              Express 入口：/api/policies /api/match /api/zhihu/*
+  app.js                createApp()：路由与静态资源（生产 serveStatic:true，开发挂中间件）
+  index.js              生产入口：createApp() + 监听 PORT/HOST
   policies.js           5 条政策的结构化事实库
   rules.js              三态规则引擎
   zhihu.js              知乎搜索代理（可选）
 scripts/
-  dev.mjs               开发编排（不依赖 shell）
   compress.js           构建产物预压缩
 tests/                  规则引擎与接口测试
 ```
