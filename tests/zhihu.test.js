@@ -11,9 +11,10 @@ function withFetch(fn) {
 }
 
 test('buildQuery 只使用政策名与来港目的等粗粒度字段', () => {
-  assert.equal(buildQuery(policy, { intent: 'stay' }), 'IANG 毕业留港 毕业留港 经验');
+  assert.equal(buildQuery(policy, { intent: 'stay' }), 'IANG 毕业留港 经验');
   assert.equal(buildQuery(policy, {}), 'IANG 毕业留港 经验');
   assert.equal(buildQuery(policy, { intent: 'study' }), 'IANG 毕业留港 读书申请 经验');
+  assert.equal(buildQuery(policy, { intent: 'work' }), 'IANG 毕业留港 工作签证 经验');
   assert.equal(buildQuery({ name: '某政策' }, { intent: 'unknown-x' }), '某政策 经验');
 });
 

@@ -12,9 +12,11 @@ const CACHE_MAX = 120;
 const INTENT_WORD = { study: '读书申请', stay: '毕业留港', work: '工作签证' };
 
 export function buildQuery(policy, profile = {}) {
-  const parts = [policy?.short || policy?.name || ''].filter(Boolean);
+  const base = policy?.short || policy?.name || '';
+  const parts = [base].filter(Boolean);
   const intent = INTENT_WORD[profile?.intent];
-  if (intent) parts.push(intent);
+  /* 政策名已包含该目的词时不再重复拼接，避免检索词冗余 */
+  if (intent && !(base && base.includes(intent))) parts.push(intent);
   parts.push('经验');
   return parts.join(' ');
 }
