@@ -1,4 +1,5 @@
 import { policies, verifiedOn } from './policies.js';
+import { nationalityGroupOf } from '../shared/nationalities.js';
 
 const yes = (value) => value === 'yes' ? 'met' : value === 'no' ? 'unmet' : 'unknown';
 const numberAtLeast = (value, minimum) => value === '' || value == null || !Number.isFinite(Number(value)) ? 'unknown' : Number(value) >= minimum ? 'met' : 'unmet';
@@ -7,6 +8,8 @@ const degreeOrExperience = (value) => ['bachelor','master','doctor'].includes(va
 const item = (label, status, detail) => ({ label, status, detail });
 const overall = (checks) => checks.some(c => c.status === 'unmet') ? 'ineligible' : checks.some(c => c.status === 'unknown') ? 'needs_info' : 'preliminary';
 const choose = (branches) => branches.sort((a,b) => ({preliminary:0,needs_info:1,ineligible:2}[a.status] - {preliminary:0,needs_info:1,ineligible:2}[b.status]))[0];
+/* 国籍三态：由 ISO 3166-1 代码映射（旧会话回退到 nationalityGroup 字段） */
+const natGroup = (p) => nationalityGroupOf(p);
 
 function graduation(p) {
   if (!p.graduationDate) return 'unknown';
@@ -32,8 +35,9 @@ function sharedEmployment(p) {
 }
 
 function evaluateStudy(p) {
+  const g = natGroup(p);
   const checks = [
-    item('国籍适用来港就读安排', p.nationalityGroup === 'restricted' ? 'unmet' : p.nationalityGroup === 'special' || !p.nationalityGroup || p.nationalityGroup === 'unknown' ? 'unknown' : 'met', '老挝、尼泊尔、越南国民须核对特别课程范围'),
+    item('国籍适用来港就读安排', g === 'restricted' ? 'unmet' : g === 'special' || g === 'unknown' ? 'unknown' : 'met', '老挝、尼泊尔、越南国民须核对特别课程范围'),
     item('已获香港院校录取', yes(p.admissionOffer), '须有院校录取信'),
     item('课程符合来港就读范围', yes(p.eligibleCourse), '本版仅筛选全日制经本地评审的本地专上课程'),
     item('有在港保证人安排', yes(p.sponsor), '通常可由录取院校担任'),
@@ -45,8 +49,9 @@ function evaluateStudy(p) {
 
 function evaluateIang(p) {
   const date = graduation(p);
+  const g = natGroup(p);
   const base = [
-    item('国籍适用 IANG', p.nationalityGroup === 'restricted' ? 'unmet' : p.nationalityGroup === 'special' || !p.nationalityGroup || p.nationalityGroup === 'unknown' ? 'unknown' : 'met', '阿富汗、古巴、朝鲜国民不适用；老挝、尼泊尔、越南国民有特别课程要求'),
+    item('国籍适用 IANG', g === 'restricted' ? 'unmet' : g === 'special' || g === 'unknown' ? 'unknown' : 'met', '阿富汗、古巴、朝鲜国民不适用；老挝、尼泊尔、越南国民有特别课程要求'),
     item('曾持学生签证在港修读课程', yes(p.nonLocalStudent), '非本地学生身份'),
     item('香港认可院校的全日制经本地评审课程', yes(p.hkAccredited), '需向院校核对课程及颁授机构'),
     item('课程修业期不少于一个学年', yes(p.courseYear), '学士、硕士或博士学位课程须满足修业期要求'),
@@ -69,8 +74,10 @@ function evaluateEmployment(p, mainland) {
 }
 
 function evaluateTtps(p) {
-  const nationality = item('国籍适用高才通', p.nationalityGroup === 'restricted' ? 'unmet' : !p.nationalityGroup || p.nationalityGroup === 'unknown' ? 'unknown' : 'met', '阿富汗、古巴、朝鲜国民不适用');
-  const a = [nationality,item('上一年收入达港币 250 万元', numberAtLeast(p.income,2500000), '或等值外币；须核对官方收入定义')];
+  const g = natGroup(p);
+  const nationality = item('国籍适用高才通', g === 'restricted' ? 'unmet' : g === 'unknown' ? 'unknown' : 'met', '阿富汗、古巴、朝鲜国民不适用');
+  /* 收入门槛改为选择题：达到→已满足，未达到→未满足，不确定/暂不提供→待确认 */
+  const a = [nationality,item('上一年收入达港币 250 万元', yes(p.income), '或等值外币；须核对官方收入定义')];
   const degree = item('持合资格大学颁授的学士学位', yes(p.eligibleUniversity), '须按官方最新大学名单核实');
   const experience = item('近五年内至少三年工作经验', numberAtLeast(p.experienceYears,3), '请只计入近五年的经验');
   const b = [nationality,degree,experience];

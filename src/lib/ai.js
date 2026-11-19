@@ -80,14 +80,14 @@ ${context}`;
 }
 
 /* 与规则引擎对齐的字段白名单；模型多给的字段一律丢弃，避免伪造条件 */
-const parseFields = ['intent','age','location','residency','nationalityGroup','hkStatus','education','nonLocalStudent','hkAccredited','courseYear','graduationDate','jobOffer','experienceYears','income','admissionOffer'];
-const choices = { intent:['study','stay','work'], location:['hk','mainland','overseas'], residency:['mainland','nonmainland'], nationalityGroup:['regular','restricted','special'], hkStatus:['student','visitor','worker','none'], education:['bachelor','master','doctor','other'] };
+const parseFields = ['intent','age','location','residency','nationality','nationalityGroup','hkStatus','education','nonLocalStudent','hkAccredited','courseYear','graduationDate','jobOffer','experienceYears','income','admissionOffer'];
+const choices = { intent:['study','stay','work'], location:['hk','mainland','overseas'], residency:['mainland','nonmainland'], nationalityGroup:['regular','restricted','special'], hkStatus:['student','visitor','worker','none'], education:['bachelor','master','doctor','other'], income:['yes','no','unknown','declined'] };
 
 export async function parseProfileFromText(description, signal) {
   const model = await pickModel();
   if (!model) throw new Error(NO_MODEL);
 
-  const system = `从用户描述中提取香港政策导航所需信息。仅返回 JSON 对象，不补猜；缺失字段省略。允许字段：${parseFields.join(', ')}。intent: study/stay/work；location: hk/mainland/overseas；residency: mainland/nonmainland；nationalityGroup: regular/restricted/special；hkStatus: student/visitor/worker/none；education: bachelor/master/doctor/other；yes/no 字段用字符串。income 用港币数值；graduationDate 只有明确日期时用 YYYY-MM-DD。不要给出资格结论。`;
+  const system = `从用户描述中提取香港政策导航所需信息。仅返回 JSON 对象，不补猜；缺失字段省略。允许字段：${parseFields.join(', ')}。intent: study/stay/work；location: hk/mainland/overseas；residency: mainland/nonmainland；nationality: ISO 3166-1 两位国家/地区代码（如 CN、HK、US）；nationalityGroup: regular/restricted/special；hkStatus: student/visitor/worker/none；education: bachelor/master/doctor/other；income: yes（申请前一年收入达到250万港元或等值外币）/no/unknown/declined；yes/no 字段用字符串。graduationDate 只有明确日期时用 YYYY-MM-DD。不要给出资格结论。`;
 
   let raw = '';
   try {
@@ -120,9 +120,10 @@ export async function parseProfileFromText(description, signal) {
     const value = parsed[key];
     if (value === undefined) continue;
     if (choices[key] && choices[key].includes(value)) result[key] = value;
+    else if (key === 'nationality' && /^[A-Z]{2}$/.test(value)) result[key] = value;
     else if (['nonLocalStudent','hkAccredited','courseYear','jobOffer','admissionOffer'].includes(key) && ['yes','no'].includes(value)) result[key] = value;
     else if (key === 'graduationDate' && /^\d{4}-\d{2}-\d{2}$/.test(value)) result[key] = value;
-    else if (['age','experienceYears','income'].includes(key) && Number.isFinite(Number(value)) && Number(value) >= 0) result[key] = Number(value);
+    else if (['age','experienceYears'].includes(key) && Number.isFinite(Number(value)) && Number(value) >= 0) result[key] = Number(value);
   }
   return result;
 }
