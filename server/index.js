@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { matchPolicies } from './rules.js';
 import { policies, verifiedOn, version as policyVersion } from './policies.js';
+import { searchExperiences } from './zhihu.js';
 
 try { if (fs.existsSync('.env')) process.loadEnvFile('.env'); } catch { /* 环境变量可选 */ }
 
@@ -121,10 +122,32 @@ app.post('/api/match', (req, res) => {
   res.json({ version: policyVersion, results });
 });
 
+/* 知乎「相关经验」：展开详情时按需检索，不阻塞任何主流程。
+   只把政策 ID 与来港目的两个粗粒度字段用于生成检索词，个人画像不下发到知乎。
+   未配置 ZHIHU_ACCESS_SECRET 或知乎不可用时返回 available:false，政策匹配不受影响。 */
+app.post('/api/zhihu/experiences', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const policy = policies.find((p) => p.id === String(req.body?.policyId || ''));
+  if (!policy) return res.status(400).json({ error: '未知的政策' });
+  const profile = req.body?.profile || {};
+  const coarse = { intent: ['study', 'stay', 'work'].includes(profile.intent) ? profile.intent : '' };
+  try {
+    const { query, results, cached } = await searchExperiences(policy, coarse);
+    res.json({ available: true, cached, query, results: results.slice(0, 3) });
+  } catch (error) {
+    const reason = ['not_configured', 'zhihu_auth', 'zhihu_rate_limited', 'zhihu_error', 'timeout', 'network'].includes(error?.code) ? error.code : 'zhihu_error';
+    res.json({ available: false, reason });
+  }
+});
+
 app.use(staticHandler);
 app.get('/{*path}', (req, res) => {
   sendHtml(req, res, path.join(distDir, 'index.html'));
 });
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, '0.0.0.0', () => console.log(`港策通服务已启动：http://localhost:${port}`));
+/* 云端需要 0.0.0.0 才能被网关访问；本地开发由 scripts/dev.mjs 注入 HOST=127.0.0.1，只监听本机 */
+const host = process.env.HOST || '0.0.0.0';
+app.listen(port, host, () => {
+  console.log(`港策通服务已启动：http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
+});

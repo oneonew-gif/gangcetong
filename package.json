@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"node server/index.js\" \"vite --host 127.0.0.1\"",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/compress.js",
     "start": "node server/index.js",
     "test": "node --test"

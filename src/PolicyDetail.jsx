@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronRight, CircleHelp, ExternalLink, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronRight, CircleHelp, ExternalLink, Sparkles, X } from 'lucide-react';
 import { statusText, statusIcon, checkText } from './lib/constants.js';
-import { getPolicies } from './lib/api.js';
+import { getPolicies, fetchExperiences } from './lib/api.js';
 import { listModels, describeLlmError } from './lib/cloud.js';
-import { askPolicyStream } from './lib/ai.js';
+import { askPolicyStream, askExperienceStream } from './lib/ai.js';
 
 /* 抽屉：先用手上已有的匹配结果渲染，政策原文与模型目录都按需拉取 */
 export default function PolicyDetail({ result, profile, onClose, onEdit, onSupplement }) {
@@ -15,6 +15,20 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
   const [askError, setAskError] = useState('');
   const [asking, setAsking] = useState(false);
   const askRef = useRef(null);
+
+  /* 相关经验：collapsed 状态下不发任何请求；按政策缓存已拉取结果，避免重复请求 */
+  const [expState, setExpState] = useState('collapsed');
+  const [expItems, setExpItems] = useState([]);
+  const [expError, setExpError] = useState('');
+  const [expQuestion, setExpQuestion] = useState('');
+  const [expAnswer, setExpAnswer] = useState('');
+  const [expAskError, setExpAskError] = useState('');
+  const [expAsking, setExpAsking] = useState(false);
+  const expCacheRef = useRef({});
+  const expAbortRef = useRef(null);
+  const expAskRef = useRef(null);
+
+  const EXP_FOLLOWUPS = ['这些经历对我有什么参考价值？', '有哪些情况与我不同？', '我下一步应该确认什么？'];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -33,7 +47,22 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     return () => { alive = false; };
   }, []);
 
-  useEffect(() => () => askRef.current?.abort(), []);
+  /* 切换政策时恢复该政策已缓存的经验结果，或回到收起状态 */
+  useEffect(() => {
+    const cached = expCacheRef.current[result.id];
+    setExpState(cached ? cached.state : 'collapsed');
+    setExpItems(cached?.items || []);
+    setExpError('');
+    setExpQuestion('');
+    setExpAnswer('');
+    setExpAskError('');
+  }, [result.id]);
+
+  useEffect(() => () => {
+    askRef.current?.abort();
+    expAbortRef.current?.abort();
+    expAskRef.current?.abort();
+  }, []);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -64,6 +93,53 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     }
   };
 
+  const loadExperiences = async () => {
+    if (expState === 'loading') return;
+    expAbortRef.current?.abort();
+    const controller = new AbortController();
+    expAbortRef.current = controller;
+    setExpState('loading'); setExpError('');
+    try {
+      const data = await fetchExperiences(result.id, profile, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!data.available) {
+        if (data.reason === 'not_configured') setExpState('disabled');
+        else { setExpState('error'); setExpError(data.reason === 'zhihu_rate_limited' ? '知乎搜索请求过于频繁，请稍后再试。' : '知乎搜索暂时不可用。'); }
+        return;
+      }
+      if (!data.results.length) { setExpState('empty'); return; }
+      setExpItems(data.results); setExpState('ready');
+      expCacheRef.current[result.id] = { state: 'ready', items: data.results };
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setExpState('error'); setExpError('知乎搜索暂时不可用。');
+    }
+  };
+
+  const askExperience = async (q) => {
+    const text = typeof q === 'string' ? q : expQuestion;
+    if (expAsking) return;
+    if (!text.trim()) { setExpAskError('先选择或写下你的问题。'); return; }
+    expAskRef.current?.abort();
+    const controller = new AbortController();
+    expAskRef.current = controller;
+    setExpAsking(true); setExpAskError(''); setExpAnswer('');
+    try {
+      await askExperienceStream({
+        policy,
+        results: expItems,
+        question: text,
+        signal: controller.signal,
+        onDelta: (chunk) => setExpAnswer((prev) => prev + chunk)
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setExpAskError(error?.message || describeLlmError(error) || '暂时无法回答');
+    } finally {
+      if (expAskRef.current === controller) { expAskRef.current = null; setExpAsking(false); }
+    }
+  };
+
   const view = policy ? { ...policy, ...result } : result;
   const aiHint = aiState === 'ready' ? '' : aiState === 'checking' ? '正在连接 AI…' : aiState === 'empty' ? '当前应用没有可用的 AI 模型。' : 'AI 暂时不可用，请稍后重试。';
 
@@ -84,6 +160,24 @@ export default function PolicyDetail({ result, profile, onClose, onEdit, onSuppl
     <section className="detail-section source-section">
       <h3>官方来源</h3>
       {policy ? <><a href={policy.source} target="_blank" rel="noopener noreferrer">{policy.official} <ExternalLink size={16}/></a><p>最近核对：{policy.verifiedOn || result.verifiedOn} · {policy.effectiveNote}</p></> : <p>{policyError || '正在加载政策原文…'}</p>}
+    </section>
+
+    <section className="detail-section exp-section">
+      <div className="section-heading"><h3>相关经验</h3>{expState === 'collapsed' && <button onClick={loadExperiences}>展开查看 <ChevronDown size={16}/></button>}</div>
+      {expState === 'collapsed' && <p className="exp-hint">展开后按需检索知乎上的公开经验，仅供参考，不改变匹配结果。</p>}
+      {(expState === 'loading' || expState === 'disabled' || expState === 'empty') && <p className="exp-hint">{expState === 'loading' ? '正在搜索相关经验…' : '暂无相关经验'}</p>}
+      {expState === 'error' && <><p className="inline-error" role="alert">{expError}</p><button className="exp-retry" onClick={loadExperiences}>重试</button></>}
+      {expState === 'ready' && <>
+        <div className="exp-list">{expItems.map((item, i) => <a className="exp-item" key={i} href={item.url} target="_blank" rel="noopener noreferrer">
+          <span className="exp-title">{item.title}</span>
+          <span className="exp-excerpt">{item.excerpt}</span>
+          {(item.author || item.date) && <span className="exp-meta">{[item.author, item.date].filter(Boolean).join(' · ')}</span>}
+        </a>)}</div>
+        <div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking}>{q}</button>)}</div>
+        <div className="ask-row exp-ask-row"><input value={expQuestion} onChange={e => setExpQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') askExperience(); }} aria-label="基于相关经验提问" placeholder="基于这些经验继续追问"/><button onClick={() => askExperience()} disabled={expAsking}>{expAsking ? '回答中' : '提问'}</button></div>
+        {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
+        {expAnswer && <div className="ai-answer" aria-live="polite">{expAnswer}</div>}
+      </>}
     </section>
 
     <section className="detail-section ai-section">

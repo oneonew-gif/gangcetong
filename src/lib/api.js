@@ -79,3 +79,13 @@ export function resetPolicies() { policiesPromise = null; }
 export function matchPolicies(profile, signal) {
   return fetchJson('/api/match', { method: 'POST', body: { profile }, signal, timeout: 12000 });
 }
+
+/* 知乎「相关经验」：只在用户展开时调用；只传政策 ID 与来港目的，不传个人资料 */
+export function fetchExperiences(policyId, profile, signal) {
+  return fetchJson('/api/zhihu/experiences', {
+    method: 'POST',
+    body: { policyId, profile: { intent: profile?.intent || '' } },
+    signal,
+    timeout: 15000
+  });
+}
