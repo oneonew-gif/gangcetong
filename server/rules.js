@@ -126,29 +126,6 @@ function evaluateTtps(p) {
   ]);
 }
 
-/* 通行证：对内地居民永远是「可行动」的事项——没有证就办证，不算死路 */
-function evaluatePermit(p) {
-  if (p.residency === 'nonmainland') {
-    return { checks: [item('适用于内地中国居民', 'unmet', '非内地居民凭有效旅行证件（含签注/签证安排）来港，无需港澳通行证')], status: 'ineligible', route: '不适用 · 凭旅行证件入境' };
-  }
-  if (!p.residency || p.residency === 'unknown') {
-    return { checks: [item('居民身份', 'unknown', '确认居民身份后即可判断通行证安排')], status: 'needs_info', route: '待确认居民身份' };
-  }
-  if (p.permitHeld === 'yes' && p.permitEndorsement === 'yes') {
-    return { checks: [item('通行证与签注有效', 'met', '出发前再次核对签注剩余次数与有效期')], status: 'ready', route: '证件有效 · 可规划行程' };
-  }
-  if (p.permitHeld === 'yes') {
-    return { checks: [item('通行证持有情况', 'met', '已有通行证'), item('签注有效', 'unknown', '办理新的赴港签注即可出行')], status: 'ready', route: '续办签注' };
-  }
-  return { checks: [item('通行证持有情况', 'unmet', '尚未办理 → 前往出入境管理窗口首次申领（国家移民管理局平台可预约/填报）', true)], status: 'prerequisite', route: '首次申领通行证及签注' };
-}
-
-/* 旅游：无硬性资格门槛，输出状态恒为 ready，行程与证件事项以内容层下发 */
-function evaluateTravel(p) {
-  const route = p.travelFirstVisit === 'yes' ? '首次访港 · 入境准备' : '入境准备与行程';
-  return { checks: [item('旅行证件与签注有效', p.residency === 'mainland' ? (p.permitEndorsement === 'yes' ? 'met' : 'unknown') : 'unknown', '出发前核对证件有效期与签注次数；访客须备回程安排')], status: 'ready', route };
-}
-
 /* ---------- 政策级结果（详情页用；沿用政策库条目与来源） ---------- */
 
 const policyEvaluators = { study: evaluateStudy, iang: evaluateIang, gep: (p) => evaluateEmployment(p, false), asmtp: (p) => evaluateEmployment(p, true), ttps: evaluateTtps };
@@ -213,8 +190,7 @@ export function computePlan(profile) {
       policyResults.push({ ...policyResult('ttps', p), rank: policyResults.length });
     }
   }
-  if (has('permit')) goalResults.push({ goalId: 'permit', ...evaluatePermit(p) });
-  if (has('travel')) goalResults.push({ goalId: 'travel', ...evaluateTravel(p) });
+  /* 港澳通行证与来港旅游不再作为目标：问卷分支与结果入口已移除（通行证改为证件核对入口） */
 
   goalResults.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
   policyResults.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.rank - b.rank);
@@ -239,6 +215,14 @@ export function deriveTodos(p) {
       let show = false;
       try { show = t.when(p); } catch { show = false; }
       if (show) out.push({ id: t.id, goal: goalId, order: t.order, title: t.title, detail: t.detail, done: false, doneAt: null });
+    }
+  }
+  /* 通行证不再是独立目标：内地居民选定任一目标后，按问卷 permitHeld 答案生成证件待办（'na'＝不适用） */
+  if (goals.length && p.residency === 'mainland' && p.permitHeld !== 'na') {
+    for (const t of todoTemplates.permit || []) {
+      let show = false;
+      try { show = t.when(p); } catch { show = false; }
+      if (show) out.push({ id: t.id, goal: 'permit', order: t.order, title: t.title, detail: t.detail, done: false, doneAt: null });
     }
   }
   out.sort((a, b) => (a.goal < b.goal ? -1 : a.goal > b.goal ? 1 : a.order - b.order));

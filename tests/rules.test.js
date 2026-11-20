@@ -61,24 +61,13 @@ test('TTPS B ready; C pending on annual quota', () => {
   assert.equal(find(a, 'ttps').status, 'ready');
 });
 
-test('permit goal: mainland without permit is prerequisite, with valid permit ready; non-mainland ineligible', () => {
-  const mainland = { goals: ['permit'], residency: 'mainland' };
-  assert.equal(goal(mainland, 'permit').status, 'prerequisite');
-  assert.equal(goal(mainland, 'permit').route.includes('首次申领'), true);
-  const held = { ...mainland, permitHeld: 'yes', permitEndorsement: 'yes' };
-  assert.equal(goal(held, 'permit').status, 'ready');
-  const heldExpired = { ...mainland, permitHeld: 'yes', permitEndorsement: 'no' };
-  assert.equal(goal(heldExpired, 'permit').status, 'ready');
-  assert.equal(goal(heldExpired, 'permit').route.includes('续办签注'), true);
-  const nonMainland = { goals: ['permit'], residency: 'nonmainland' };
-  assert.equal(goal(nonMainland, 'permit').status, 'ineligible');
-  assert.equal(goal({ goals: ['permit'], residency: 'unknown' }, 'permit').status, 'needs_info');
-});
-
-test('travel goal is always actionable (ready) with prep todos', () => {
-  const p = { goals: ['travel'], travelFirstVisit: 'yes' };
-  assert.equal(goal(p, 'travel').status, 'ready');
-  assert.equal(todos(p).includes('travel-docs'), true);
+test('permit todos derive for mainland residents with selected goals (na = not applicable)', () => {
+  /* 通行证不再是独立目标：内地居民选定目标后按证件核对答案生成待办 */
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), true);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no' }).includes('permit-endorsement'), true);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'na' }).includes('permit-apply'), false);
+  assert.equal(todos({ goals: ['work'], residency: 'nonmainland', permitHeld: 'no' }).includes('permit-apply'), false);
+  assert.equal(todos({ goals: [], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), false);
 });
 
 test('todos derive from goals and state; editing goals cleans derived results', () => {
@@ -88,19 +77,15 @@ test('todos derive from goals and state; editing goals cleans derived results', 
   assert.equal(todos(studentAdmitted).includes('study-school'), false);
   assert.equal(todos(studentAdmitted).includes('study-submit'), true);
   assert.equal(todos({ goals: ['work'], jobOffer: 'no' }).includes('work-job'), true);
-  /* permit 待办只对内地居民生成（非内地居民该目标整体不适用） */
-  assert.equal(todos({ goals: ['permit'], residency: 'nonmainland' }).includes('permit-apply'), false);
-  assert.equal(todos({ goals: ['permit'], residency: 'mainland' }).includes('permit-apply'), true);
 });
 
 test('multi-goal users answer shared questions once; plan covers every goal', () => {
-  const p = { goals: ['study', 'stay', 'work', 'travel', 'permit'], residency: 'mainland', nationality: 'CN', admissionOffer: 'no' };
+  const p = { goals: ['study', 'stay', 'work'], residency: 'mainland', nationality: 'CN', admissionOffer: 'no' };
   const plan = computePlan(p);
-  assert.equal(plan.goals.length, 5);
-  /* 各目标状态独立：已答录取但为否→prerequisite，旅游→ready，通行证未办→prerequisite */
-  assert.equal(plan.goals.find((g) => g.goalId === 'travel').status, 'ready');
+  assert.equal(plan.goals.length, 3);
+  /* 各目标状态独立：已答录取但为否→prerequisite */
   assert.equal(plan.goals.find((g) => g.goalId === 'study').status, 'prerequisite');
-  assert.equal(plan.goals.find((g) => g.goalId === 'permit').status, 'prerequisite');
+  assert.equal(plan.goals.find((g) => g.goalId === 'stay') !== undefined, true);
 });
 
 test('ISO nationality codes map to rule-engine groups', () => {

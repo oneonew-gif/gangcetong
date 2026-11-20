@@ -522,3 +522,134 @@ li.done .todo-box{background:#268263;border-color:#268263}
   .plan-confirm-actions{width:100%;flex-direction:row}
   .plan-confirm-actions .plan-btn{flex:1;justify-content:center}
 }
+
+/* ========== 螺旋三步通关（01 选择目标 → 02 个人情况 → 03 核对结果） ========== */
+.quiz-spiral{width:100%;max-width:860px;margin:0 auto;padding:30px 5vw 80px;min-height:calc(100vh - 78px)}
+.spiral-inner{display:flex;flex-direction:column;gap:6px}
+.spiral-title{font-size:clamp(28px,3.4vw,42px);letter-spacing:-.04em;color:#143d33;margin:8px 0 2px;font-weight:900}
+.spiral-map{position:relative;background:#fff;border:1.5px solid #e2ebe4;border-radius:20px;padding:10px 14px 4px;overflow:hidden}
+.spiral-progress{position:absolute;top:16px;right:22px;font-size:14px;font-weight:700;color:#5f7268;z-index:2}
+.spiral-progress strong{color:#143d33;font-size:16px}
+.spiral-svg{width:100%;height:auto;display:block}
+.spiral-path-base{stroke:#bfe0cd;stroke-width:7;stroke-linecap:round;opacity:.55}
+.spiral-map:not(.no-anim) .spiral-path-base{stroke-dasharray:1700;stroke-dashoffset:1700;animation:spiralDraw 1s ease-out .05s forwards}
+@keyframes spiralDraw{to{stroke-dashoffset:0}}
+.spiral-path-done{stroke:#176555;stroke-width:7;stroke-linecap:round;transition:stroke-dasharray .5s ease}
+.spiral-node{cursor:pointer;transform-box:fill-box;transform-origin:center}
+.spiral-node .spiral-circle{fill:#fff;stroke:#9ec9b3;stroke-width:3.5;transition:stroke .25s,fill .25s}
+.spiral-node.current .spiral-circle{stroke:#176555;fill:#f2faf5}
+.spiral-node.done .spiral-circle{stroke:#176555;fill:#176555}
+.spiral-node.locked{cursor:not-allowed;opacity:.55}
+.spiral-node:not(.locked):hover .spiral-circle{stroke-width:5}
+.spiral-num{font-size:19px;font-weight:800;fill:#4e8a6b}
+.spiral-node.current .spiral-num{fill:#176555}
+.spiral-check{stroke:#fff;stroke-width:3.6;stroke-linecap:round;stroke-linejoin:round}
+.spiral-label{font-size:17px;font-weight:800;fill:#174b3d}
+.spiral-node.locked .spiral-label{fill:#9aaf9f}
+.spiral-now{font-size:11px;font-weight:700;fill:#368b72;letter-spacing:2px}
+.spiral-ellipsis{stroke:#9ec9b3;stroke-width:2.5;stroke-dasharray:2 6;stroke-linecap:round}
+.spiral-halo{fill:rgba(23,101,85,.14);opacity:0}
+.spiral-node.current .spiral-halo{opacity:1;animation:spiralBreath 2.4s ease-in-out infinite}
+@keyframes spiralBreath{0%,100%{opacity:.15;transform:scale(1)}50%{opacity:.5;transform:scale(1.35)}}
+.spiral-node.done .spiral-halo{opacity:0;animation:none}
+/* 完成一关：光点沿螺旋线移动 */
+.spiral-dot{filter:drop-shadow(0 0 6px rgba(23,101,85,.7));animation:spiralDotMove .9s ease-in forwards,spiralDotFade .9s ease-in forwards}
+@keyframes spiralDotMove{from{offset-distance:var(--dot-from,0%)}to{offset-distance:var(--dot-to,100%)}}
+@keyframes spiralDotFade{0%{opacity:1}85%{opacity:1}100%{opacity:0}}
+.spiral-lock-msg{color:#8a5a28;background:#fbf3e4;border:1px solid #e3d3ae;border-radius:10px;padding:9px 13px;font-size:13px;margin:8px 0 0;line-height:1.6}
+/* 关卡内容面板：平滑展开 */
+.spiral-panel{display:grid;grid-template-rows:1fr;transition:margin-top .45s ease}
+.spiral-panel-body{background:#fff;border:1.5px solid #e2ebe4;border-radius:18px;padding:26px 28px 30px;margin-top:16px;animation:fadeUp .3s ease both;min-width:0}
+@media (prefers-reduced-motion: reduce){
+  .spiral-path-base{stroke-dasharray:none;stroke-dashoffset:0;animation:none}
+  .spiral-halo,.spiral-dot{animation:none!important}
+  .spiral-panel-body{animation:none}
+  .spiral-path-done{transition:none}
+}
+.panel-title{font-size:21px;color:#1d4837;margin:0 0 18px;letter-spacing:-.02em}
+/* 第二关：分段问卷 */
+.quiz-section{padding:20px 0 8px;border-top:1px dashed #e2ebe4}
+.quiz-section:first-of-type{border-top:0;padding-top:0}
+.quiz-section-title{font-size:20px;color:#174b3d;margin:0 0 4px;letter-spacing:-.02em}
+.quiz-section-sub{color:#82958a;font-size:13.5px;line-height:1.6;margin:0 0 16px}
+.quiz-section .field{margin-bottom:18px}
+.quiz-section .choice-grid{margin-bottom:6px}
+/* 定位修改高亮 */
+.locate-flash{animation:locateFlash 1.6s ease}
+@keyframes locateFlash{0%,60%{box-shadow:0 0 0 3px rgba(23,101,85,.45);background:#f2faf5}100%{box-shadow:none}}
+/* 第三关 */
+.stale-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fbf3e4;border:1px solid #e3d3ae;color:#8a5a28;border-radius:12px;padding:12px 16px;font-size:13.5px;font-weight:600;margin-bottom:14px;flex-wrap:wrap}
+.l3-results{margin-top:18px}
+.l3-results .result-toolbar{margin-top:6px}
+.l3-done-note{color:#1d5c43;font-weight:700;font-size:14px}
+.primary.sm{min-height:42px;padding:0 16px;font-size:14px;gap:10px;box-shadow:none}
+.summary-edit{border:0;background:transparent;color:#448467;display:inline-flex;align-items:center;gap:3px;font-size:13px;font-weight:700;margin-left:12px;padding:4px 6px}
+.profile-fold{background:#fff;border:1px solid #e3ebe5;border-radius:14px;overflow:hidden}
+.profile-fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:15px 20px;font-weight:800;color:#1d4837;font-size:15px}
+.profile-fold>summary::-webkit-details-marker{display:none}
+.profile-fold>summary svg{margin-left:auto;color:#7fa48c;transition:transform .2s}
+.profile-fold[open]>summary svg{transform:rotate(180deg)}
+.profile-fold .fold-hint{margin-left:auto;margin-right:8px;font-size:12px;color:#a5b5ab;font-weight:600}
+.profile-fold[open] .fold-hint{display:none}
+.profile-fold-body{padding:6px 20px 18px;display:flex;flex-direction:column;gap:14px}
+.profile-fold .summary-goal{display:flex;align-items:center;font-size:19px;padding-bottom:12px}
+.profile-fold .summary-grid{grid-template-columns:repeat(2,1fr)}
+
+/* ========== 匹配结果页（原「我的服务」，/service 路由兼容保留） ========== */
+.service-page{display:block;width:100%;max-width:1000px;margin:0 auto;padding:30px 5vw 90px;min-height:calc(100vh - 78px)}
+.service-page .service-section{margin-top:30px}
+.service-top{display:block}
+.service-top h1{font-size:clamp(30px,3.6vw,44px);letter-spacing:-.045em;color:#193f35;margin:10px 0 8px;line-height:1.2}
+.service-profile{margin-top:18px}
+.path-list{display:flex;flex-direction:column;gap:14px;margin-top:14px}
+.path-card{border:1px solid #e1eae3;background:#fff;border-radius:16px;box-shadow:0 8px 26px rgba(38,84,58,.035);animation:fadeUp .35s ease both;overflow:hidden}
+.path-head{width:100%;border:0;background:none;text-align:left;display:flex;align-items:stretch;justify-content:space-between;gap:24px;padding:24px 26px;cursor:pointer;font-family:inherit}
+.path-head:hover{background:#fbfdfc}
+.path-head-side{min-width:150px;display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between;gap:10px}
+.path-expand{display:inline-flex;align-items:center;gap:5px;color:#5e8a70;font-size:13px;font-weight:700;white-space:nowrap}
+.path-body{border-top:1px dashed #e2ebe4;padding:18px 26px 6px}
+.path-cols{display:grid;grid-template-columns:1.3fr 1fr .8fr;gap:20px}
+.path-col strong{display:block;font-size:12.5px;color:#4e8a6b;margin-bottom:9px;letter-spacing:.04em}
+.path-col ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.path-col li{font-size:13px;color:#4e6e58;line-height:1.6;display:flex;align-items:flex-start;gap:7px;flex-wrap:wrap}
+.path-col li small{display:block;width:100%;color:#8a9e8c;font-size:12px}
+.path-col a{color:#267958;font-weight:700;text-decoration:none;font-size:13px}
+.path-col a:hover{text-decoration:underline}
+.path-col>small{color:#8a9e8c;font-size:12px;display:block;margin-top:6px}
+.chk{flex:0 0 auto;font-size:11px;font-weight:800;border-radius:6px;padding:2px 8px}
+.chk-met{background:#e6f4e9;color:#277353}
+.chk-unknown{background:#fff1d8;color:#8a6525}
+.chk-unmet{background:#f0f2ef;color:#697c6d}
+.path-none{color:#8a9e8c;font-size:13px;margin:0}
+.path-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 26px 20px;flex-wrap:wrap}
+.path-actions .ghost{border:0;background:transparent;color:#327052;font-size:13.5px;font-weight:700;display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:8px 0}
+.path-actions .ghost:hover{color:#1e7552;text-decoration:underline}
+.added-note{display:inline-flex;align-items:center;gap:7px;color:#1d5c43;background:#E1F5EE;border:1px solid #9FE1CB;border-radius:10px;padding:9px 15px;font-size:13.5px;font-weight:700}
+.empty-actions{display:flex;gap:12px;margin-top:6px;flex-wrap:wrap}
+.empty-actions button{border:1px solid #d8e7db;background:#f4f9f4;color:#327052;border-radius:11px;min-height:48px;padding:0 20px;font-weight:700;font-size:14.5px;display:inline-flex;align-items:center;gap:8px}
+.empty-actions button.primary{background:#176555;border-color:#176555;color:#fff}
+@media(max-width:680px){
+  .path-cols{grid-template-columns:1fr}
+  .path-head{flex-direction:column;gap:10px}
+  .path-head-side{flex-direction:row;align-items:center;min-width:0}
+  .spiral-node .spiral-label{font-size:15px}
+}
+
+/* ========== bot 升级：64px、右侧中部默认、菜单收纳「恢复默认位置」 ========== */
+.home-fab-wrap{right:auto;bottom:auto;left:24px;top:24px}
+.home-fab{width:64px;height:64px}
+.home-fab:hover{transform:scale(1.06)}
+.home-fab-wrap.dragging .home-fab{transform:none}
+.fab-menu-pop{position:absolute;right:0;bottom:calc(100% + 10px);background:#fff;border:1.5px solid #dee8e1;border-radius:12px;box-shadow:0 12px 30px rgba(20,61,51,.18);padding:6px;display:flex;flex-direction:column;gap:2px;min-width:170px;z-index:95}
+.fab-menu-pop button{border:0;background:transparent;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:9px;font-size:13.5px;font-weight:600;color:#174b3d;text-align:left;font-family:inherit}
+.fab-menu-pop button:hover:not(:disabled){background:#f2f8f4}
+.fab-menu-pop button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:680px){
+  .home-fab{width:56px;height:56px}
+  .home-fab-wrap{left:auto}
+}
+
+/* ========== 全站排版微调：正文 16px、减少空白 ========== */
+body{font-size:16px}
+.form-inner{padding:48px 45px 60px}
+.field-label{font-size:16.5px}

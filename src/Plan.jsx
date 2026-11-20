@@ -283,7 +283,7 @@ export default function PlanPage({ onNavigate }) {
       </div>
       {addError && <p className="plan-inline-error" role="alert">{addError}</p>}
       {progress.total === 0
-        ? <div className="plan-empty-block"><Sparkles size={20} aria-hidden="true"/><p>还没有准备事项。可以从上方手动添加，或连接邮箱让相关邮件自动变成待确认的任务。</p></div>
+        ? <div className="plan-empty-block"><Sparkles size={20} aria-hidden="true"/><p>还没有准备事项。可以先完成三步匹配再一键加入计划；也可以不匹配，直接从上方手动添加，或连接邮箱让相关邮件自动变成待确认的任务。</p></div>
         : <>
             <div className="plan-progress">
               <span className="plan-progress-label">准备进度</span>

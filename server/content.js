@@ -20,18 +20,10 @@ export const goals = [
     id: 'work', name: '来港工作', short: '工作',
     desc: '找工作、核对就业或人才入境路径',
     related: []
-  },
-  {
-    id: 'travel', name: '来港旅游', short: '旅游',
-    desc: '入境准备、行程与交通建议',
-    related: []
-  },
-  {
-    id: 'permit', name: '办理港澳通行证及签注', short: '通行证',
-    desc: '仅适用于内地中国居民',
-    related: []
   }
 ];
+
+/* 港澳通行证不再是独立目标：作为选定目标后的第一项证件核对入口，状态由问卷 permitHeld 字段承载 */
 
 /* ---------- 目标 → 前置条件 → 所需材料 → 办理顺序（正式填问卷前的对应关系） ---------- */
 
@@ -79,34 +71,6 @@ export const goalMap = {
       { name: '香港入境事务处 · 高端人才通行证计划', url: 'https://www.immd.gov.hk/hks/services/visas/TTPS.html' }
     ],
     verifiedOn: '2026-11-19'
-  },
-  travel: {
-    name: '来港旅游',
-    pre: [
-      '先确认旅行证件（内地居民为港澳通行证 + 有效签注；其他地区居民按入境处访客要求）',
-      '访客入境须有回程安排与足够旅费',
-      '具体免签/落地安排以入境处现行规定为准'
-    ],
-    materials: ['有效旅行证件', '回程车／机票安排', '住宿与行程资料（备查）'],
-    order: ['确认证件与签注', '规划口岸与交通', '安排住宿与行程'],
-    sources: [
-      { name: '香港入境事务处 · 访客', url: 'https://www.immd.gov.hk/hks/facts/visittransit/visit.html' }
-    ],
-    verifiedOn: '2026-11-20'
-  },
-  permit: {
-    name: '办理港澳通行证及签注',
-    pre: [
-      '仅适用于内地中国居民',
-      '先区分：是否已有通行证 / 签注是否在有效期内',
-      '首次申领须本人到出入境管理窗口采集指纹'
-    ],
-    materials: ['居民身份证', '符合要求的照片（按受理点要求）', '申请表（政务服务平台在线填写）'],
-    order: ['在线预约 / 填报（国家移民管理局政务服务平台）', '到窗口递交并采集指纹', '领取证件后办理赴港签注'],
-    sources: [
-      { name: '国家移民管理局（政务服务平台）', url: 'https://www.nia.gov.cn/' }
-    ],
-    verifiedOn: '2026-11-20'
   }
 };
 
@@ -133,13 +97,8 @@ export const todoTemplates = {
     { id: 'work-submit', order: 4, title: '备齐文件按官方渠道递交', detail: '聘书、学历与工作经验证明、雇主公司文件；内地居民走输入内地人才计划，非内地居民走一般就业政策。', when: (p) => p.jobOffer === 'yes' }
   ],
   permit: [
-    { id: 'permit-apply', order: 1, title: '申领往来港澳通行证', detail: '在国家移民管理局政务服务平台在线预约/填报，本人到出入境管理窗口递交并采集指纹。', when: (p) => p.residency === 'mainland' && p.permitHeld !== 'yes' },
-    { id: 'permit-endorsement', order: 2, title: '办理赴港签注', detail: '首次申领或续签均在办理窗口/平台一并申请；签注类型与次数按官方公布选择。', when: (p) => p.residency === 'mainland' && (p.permitHeld !== 'yes' || p.permitEndorsement !== 'yes') }
-  ],
-  travel: [
-    { id: 'travel-docs', order: 1, title: '确认旅行证件与签注有效', detail: '内地居民核对通行证与签注次数/有效期；其他地区居民按入境处访客要求确认免签或签证安排。', when: () => true },
-    { id: 'travel-return', order: 2, title: '安排回程与住宿', detail: '访客入境须有回程安排与足够旅费，入境时可能被查问。', when: () => true },
-    { id: 'transport-plan', order: 3, title: '规划口岸与交通方式', detail: '高铁（西九龙站）、各陆路口岸、港珠澳大桥或渡轮按出发地选择；参考「来港生活」指南。', when: () => true }
+    { id: 'permit-apply', order: 1, title: '申领往来港澳通行证', detail: '在国家移民管理局政务服务平台在线预约/填报，本人到出入境管理窗口递交并采集指纹。', when: (p) => p.residency === 'mainland' && p.permitHeld === 'no' },
+    { id: 'permit-endorsement', order: 2, title: '办理赴港签注', detail: '首次申领或续签均在办理窗口/平台一并申请；签注类型与次数按官方公布选择。', when: (p) => p.residency === 'mainland' && (p.permitHeld === 'no' || p.permitEndorsement === 'no') }
   ]
 };
 

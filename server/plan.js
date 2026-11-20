@@ -226,13 +226,19 @@ export function registerPlanRoutes(app) {
     const title = sanitizeTitle(req.body?.title);
     if (!title) return res.status(400).json({ error: '任务名称不能为空' });
     const due = sanitizeDue(req.body?.due);
+    const source = req.body?.source && typeof req.body.source === 'object'
+      ? { manual: Boolean(req.body.source.manual), label: sanitizeTitle(String(req.body.source.label || '手动添加'), 40) }
+      : { manual: true, label: '手动添加' };
     const { result } = withPlanData(sid, (p) => {
-      const item = { id: uid(), title, done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source: { manual: true, label: '手动添加' } };
+      /* 同名任务去重：重复点击「加入我的计划」不会生成重复任务 */
+      const existing = p.checklist.find((t) => t.title === title);
+      if (existing) return { existed: true, item: existing };
+      const item = { id: uid(), title, done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source };
       p.checklist.push(item);
-      pushTimeline(p, { text: `手动添加待办「${title}」${due ? `，截止 ${due}` : ''}` });
-      return item;
+      pushTimeline(p, { text: `${source.manual ? '手动添加' : '从匹配结果加入'}待办「${title}」${due ? `，截止 ${due}` : ''}` });
+      return { existed: false, item };
     });
-    res.json({ item: result });
+    res.json({ item: result.item, existed: result.existed });
   });
 
   app.patch('/api/plan/items', (req, res) => {

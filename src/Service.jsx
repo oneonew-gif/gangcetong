@@ -1,21 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Bot, Check, CircleHelp, Pencil, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, CircleHelp, ChevronDown, ChevronRight, RotateCcw, Trash2 } from 'lucide-react';
 import { GOALS, GOAL_NAME, statusText, statusIcon, checkText } from './lib/constants.js';
-import { getMemory, deleteMemory, patchTodo, recomputeTodos, getReminders, saveReminder, deleteReminder } from './lib/api.js';
+import { getMemory, deleteMemory, recomputeTodos, addPlanItem } from './lib/api.js';
 
 const HK_TZ = 'Asia/Hong_Kong';function hkTime(iso) {
   if (!iso) return '';
   try { return new Date(iso).toLocaleString('zh-Hans-CN', { timeZone: HK_TZ, hour12: false }); } catch { return iso; }
 }
 
+const ADDED_KEY = 'gct.plan.added.v1';
+function loadAdded() {
+  try { const a = JSON.parse(sessionStorage.getItem(ADDED_KEY)); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+
 /* 目标级建议：以「现在可以做什么」为中心 */
 function goalAdvice(g, pendingTodos) {
   if (g.status === 'ready') {
     const todo = pendingTodos.find(t => t.goal === g.goalId);
-    return todo ? { tone: 'ready', text: `现在可以推进：${todo.title}` } : { tone: 'ready', text: `现在可以推进：${g.route}` };
+    return { tone: 'ready', text: todo ? `现在可以推进：${todo.title}` : `现在可以推进：${g.route}` };
   }
   if (g.status === 'prerequisite') {
-    const gate = (g.checks || []).find(c => c.status === 'unmet' && c.gate);
+    const gate = (g.checks || []).find(c => c.status === 'unmet');
     return { tone: 'prerequisite', text: `先完成前置事项：${gate?.label || g.route}` };
   }
   if (g.status === 'needs_info') {
@@ -25,22 +30,55 @@ function goalAdvice(g, pendingTodos) {
   return { tone: 'ineligible', text: '当前路径不适用；可查看其他经核实的路径或调整资料。' };
 }
 
+/* 单条路径卡片：状态、判断依据、缺少的信息、官方来源、加入我的计划 */
+function PathCard({ result, onDetail, added, onAdd, adding, index }) {
+  const [open, setOpen] = useState(false);
+  const checks = result.checks || [];
+  const unknown = checks.filter(c => c.status === 'unknown');
+  return <div className="path-card" style={{ animationDelay: `${(index || 0) * 70}ms` }}>
+    <button className="path-head" onClick={() => setOpen(o => !o)} aria-expanded={open}>
+      <div className="policy-card-main">
+        <span className="policy-category">{result.category}</span>
+        <h3>{result.name}</h3>
+        <p>{result.reason}</p>
+      </div>
+      <div className="path-head-side">
+        <span className={`status ${result.status}`}><i>{statusIcon[result.status]}</i>{statusText[result.status]}</span>
+        <span className="path-expand">{open ? '收起' : '判断依据'} <ChevronDown size={16} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}/></span>
+      </div>
+    </button>
+    {open && <div className="path-body">
+      <div className="path-cols">
+        <div className="path-col"><strong>判断依据</strong>
+          <ul>{checks.map((c, i) => <li key={i}><span className={`chk chk-${c.status}`}>{checkText[c.status] || c.status}</span>{c.label}{c.note && <small>{c.note}</small>}</li>)}</ul>
+        </div>
+        <div className="path-col"><strong>缺少的信息</strong>
+          {unknown.length ? <ul>{unknown.map((c, i) => <li key={i}><span className="chk chk-unknown">{checkText.unknown}</span>{c.label}</li>)}</ul> : <p className="path-none">没有缺少的信息。</p>}
+        </div>
+        <div className="path-col"><strong>官方来源</strong>
+          <a href={result.source} target="_blank" rel="noopener noreferrer">{result.official || '官方说明'} ↗</a>
+          {result.verifiedOn && <small>核对日期 {result.verifiedOn}</small>}
+        </div>
+      </div>
+    </div>}
+    <div className="path-actions">
+      <button className="ghost" onClick={() => onDetail(result)}>查看详情与材料清单 <ArrowRight size={15}/></button>
+      {added
+        ? <span className="added-note"><Check size={15}/> 已加入我的计划</span>
+        : <button className="primary sm" onClick={() => onAdd(result.id)} disabled={adding}>{adding ? '加入中…' : '加入我的计划'}</button>}
+    </div>
+  </div>;
+}
+
 export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNavigate, onOpenChat }) {
   const [memory, setMemory] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [todoBusy, setTodoBusy] = useState('');
-  const [editingTodo, setEditingTodo] = useState(null);
-  const [editTitle, setEditTitle] = useState('');
+  const [addedIds, setAddedIds] = useState(loadAdded);
+  const [addingId, setAddingId] = useState('');
+  const [addMsg, setAddMsg] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
-  /* 提醒（邮箱优先） */
-  const [remState, setRemState] = useState(null);
-  const [remForm, setRemForm] = useState({ channel: 'email', contact: '', time: '09:00' });
-  const [remMessage, setRemMessage] = useState('');
-  const [remError, setRemError] = useState('');
-  const [remBusy, setRemBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -55,96 +93,87 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  useEffect(() => {
-    getReminders().then((d) => {
-      setRemState(d.status);
-      if (d.reminder) setRemForm({ channel: d.reminder.channel || 'email', contact: d.reminder.contact || '', time: d.reminder.time || '09:00' });
-    }).catch(() => setRemState(null));
-  }, []);
-
   const plan = memory?.plan;
-  const todos = memory?.todos || [];
-  const pendingTodos = useMemo(() => todos.filter(t => !t.done), [todos]);
+  const policies = plan?.policies || [];
+  const goalResults = plan?.goals || [];
+  const pendingTodos = useMemo(() => (memory?.todos || []).filter(t => !t.done), [memory]);
+  const savedProfile = memory?.profile || {};
 
-  const toggleTodo = async (todo) => {
-    setTodoBusy(todo.id);
+  /* 加入我的计划：把匹配生成的待办写入「我的计划」统一清单（服务端按标题去重，重复点击不重复生成） */
+  const addToPlan = async () => {
+    setAddingId('__all__'); setAddMsg('');
     try {
-      const data = await patchTodo({ id: todo.id, done: !todo.done });
-      setMemory(m => ({ ...m, todos: data.todos }));
-    } catch (e) { setLoadError(e?.message || '待办更新失败'); }
-    finally { setTodoBusy(''); }
+      await recomputeTodos(); /* 按最新资料重算派生待办（服务端合并保留完成状态与手编标题） */
+      const data = await getMemory();
+      const todos = data.memory?.todos || [];
+      let added = 0;
+      for (const t of todos) {
+        const r = await addPlanItem({ title: t.title, source: { manual: false, label: '来自匹配结果' } });
+        if (!r.existed) added += 1;
+      }
+      const next = [...new Set([...addedIds, ...policies.map(p => p.id)])];
+      setAddedIds(next);
+      try { sessionStorage.setItem(ADDED_KEY, JSON.stringify(next)); } catch { /* 忽略 */ }
+      setAddMsg(added ? `已把 ${added} 项待办加入「我的计划」；在计划页可推进任务、确认邮件更新。` : '这些待办已在「我的计划」中，未重复添加。');
+    } catch (e) {
+      setAddMsg(e?.message || '加入失败，请重试');
+    } finally { setAddingId(''); }
   };
 
-  const saveTodoTitle = async (todo) => {
-    const title = editTitle.trim();
-    setEditingTodo(null);
-    if (!title || title === todo.title) return;
-    setTodoBusy(todo.id);
-    try {
-      const data = await patchTodo({ id: todo.id, title });
-      setMemory(m => ({ ...m, todos: data.todos }));
-    } catch (e) { setLoadError(e?.message || '待办更新失败'); }
-    finally { setTodoBusy(''); }
-  };
+  if (loading && !memory) return <main className="policy-page"><div className="loading-list" aria-live="polite"><div className="spinner"/> 正在读取你的匹配结果…</div></main>;
 
-  const recompute = async () => {
-    setTodoBusy('__all__');
-    try {
-      const data = await recomputeTodos();
-      setMemory(m => ({ ...m, todos: data.todos, plan: data.plan }));
-    } catch (e) { setLoadError(e?.message || '重新计算失败'); }
-    finally { setTodoBusy(''); }
-  };
+  if (loadError && !memory) return <main className="policy-page"><div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法读取匹配结果</h2><p>{loadError}</p><button className="primary" onClick={refresh}>重试 <RotateCcw size={17}/></button></div></main>;
 
-  const submitReminder = async (paused) => {
-    setRemBusy(true); setRemError(''); setRemMessage('');
-    try {
-      const body = { ...remForm, paused: Boolean(paused) };
-      if (!paused && remState?.reminder?.contact === remForm.contact) body.paused = remState.reminder.paused;
-      const data = await saveReminder(body);
-      setRemMessage(data.reminder.note);
-    } catch (e) { setRemError(e?.message || '提醒设置失败'); }
-    finally { setRemBusy(false); }
-  };
-
-  const cancelReminder = async () => {
-    setRemBusy(true); setRemMessage('');
-    try { await deleteReminder(); setRemMessage('提醒已取消。'); setRemForm({ channel: 'email', contact: '', time: '09:00' }); }
-    catch (e) { setRemError(e?.message || '取消失败'); }
-    finally { setRemBusy(false); }
-  };
-
-  if (loading && !memory) return <main className="policy-page"><div className="loading-list" aria-live="polite"><div className="spinner"/> 正在读取你的资料…</div></main>;
-
-  if (loadError && !memory) return <main className="policy-page"><div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法读取资料</h2><p>{loadError}</p><button className="primary" onClick={refresh}>重试 <RotateCcw size={17}/></button></div></main>;
-
+  /* 统一空状态：可以先去匹配，也可以直接建立准备事项 */
   if (!memory || !memory.plan) return <main className="policy-page service-empty">
     <div className="error-state" role="status">
       <CircleHelp size={28}/>
-      <h2>还没有生成你的计划</h2>
-      <p>先选择目标、填写问卷，提交后会自动保存你的资料并生成个性化建议、路径状态与待办清单。</p>
-      <button className="primary" onClick={onGoQuiz}>去填写问卷 <ArrowRight size={18}/></button>
+      <h2>还没有匹配结果</h2>
+      <p>你可以先完成三步匹配生成结果；也可以不匹配，直接在「我的计划」里手动建立准备事项。</p>
+      <div className="empty-actions">
+        <button className="primary" onClick={onGoQuiz}>去匹配 <ArrowRight size={18}/></button>
+        <button onClick={() => onNavigate('/plan')}>打开我的计划</button>
+      </div>
     </div>
   </main>;
-
-  const goalResults = plan.goals || [];
-  const policies = plan.policies || [];
-  const goalGroups = [...new Set(todos.map(t => t.goal))];
-  const savedProfile = memory.profile || {};
 
   return <main className="service-page">
     <div className="service-top">
       <div>
-        <span className="small-kicker">我的服务页</span>
-        <h1>现在可以做什么？</h1>
-        <p className="service-sub">资料保存于服务端（匿名会话 {memory.savedAt ? `· 更新于 ${hkTime(memory.savedAt)}` : ''}）。修改资料或完成待办后，建议与规则结果会同步更新。</p>
+        <span className="small-kicker">匹配结果</span>
+        <h1>与你目标相关的路径，在这里。</h1>
+        <p className="service-sub">资料保存于服务端（匿名会话 {memory.savedAt ? `· 更新于 ${hkTime(memory.savedAt)}` : ''}）。修改个人情况后，结果会同步重算。</p>
       </div>
-      <button className="primary" onClick={() => onEditProfile('basics')}>修改个人情况 <ArrowRight size={18}/></button>
     </div>
 
+    {/* 个人资料默认折叠，只留一个修改入口 */}
+    <details className="profile-fold service-profile">
+      <summary><span>我的个人情况</span><span className="fold-hint">已折叠 · 点击展开</span><ChevronDown size={18} aria-hidden="true"/></summary>
+      <div className="profile-fold-body">
+        <div className="side-goals">{(savedProfile.goals || []).map(g => <span key={g} className="goal-chip on">{GOALS.find(x => x.id === g)?.short || g}</span>)}</div>
+        <div className="summary-grid">
+          <span className="summary-item" onClick={() => onEditProfile('goals')}><span>目标</span><strong>{(savedProfile.goals || []).map(g => GOAL_NAME[g] || g).join('、') || '--'}</strong><ChevronRight size={15}/></span>
+          <span className="summary-item" onClick={() => onEditProfile('basics', 'location')}><span>目前所在地</span><strong>{ { hk: '香港', mainland: '中国内地', overseas: '其他地区' }[savedProfile.location] || '--' }</strong><ChevronRight size={15}/></span>
+          <span className="summary-item" onClick={() => onEditProfile('basics', 'residency')}><span>居民身份</span><strong>{ { mainland: '内地中国居民', nonmainland: '非内地居民' }[savedProfile.residency] || '--' }</strong><ChevronRight size={15}/></span>
+          <span className="summary-item" onClick={() => onEditProfile('basics', 'hkStatus')}><span>在港身份</span><strong>{ { student: '学生', worker: '工作', visitor: '访客', none: '暂无' }[savedProfile.hkStatus] || '--' }</strong><ChevronRight size={15}/></span>
+        </div>
+        <div className="side-actions">
+          <button onClick={() => onEditProfile('basics', 'location')}>修改资料</button>
+          <button className="danger" onClick={() => setShowDeleteConfirm(true)}><Trash2 size={14}/> 删除资料</button>
+        </div>
+        {showDeleteConfirm && <div className="confirm-box" role="alertdialog" aria-label="确认删除资料">
+          <p>将删除服务端保存的全部个人资料（目标、问卷答案、待办进度）。此操作不可恢复。</p>
+          <div className="confirm-actions">
+            <button className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await deleteMemory(); onNavigate('/'); } finally { setDeleting(false); setShowDeleteConfirm(false); } }}>确认删除</button>
+            <button onClick={() => setShowDeleteConfirm(false)}>先不删</button>
+          </div>
+        </div>}
+      </div>
+    </details>
+
     {/* 个性化建议 */}
-    <section className="service-section" aria-label="个性化建议">
-      <h2>给你的建议</h2>
+    <section className="service-section" aria-label="当前核对状态">
+      <h2>当前核对状态</h2>
       <div className="advice-list">
         {goalResults.map(g => {
           const advice = goalAdvice(g, pendingTodos);
@@ -157,96 +186,17 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       </div>
     </section>
 
-    {/* 路径状态 */}
-    <section className="service-section" aria-label="当前路径">
-      <h2>当前可行路径</h2>
-      {policies.length ? <div className="result-list">
-        {policies.map((r) => <button key={r.id} className="policy-card" onClick={() => onNavigate('/policy-detail/' + encodeURIComponent(r.id))}>
-          <div className="policy-card-main"><span className="policy-category">{r.category}</span><h3>{r.name}</h3><p>{r.reason}</p></div>
-          <div className="policy-card-side"><span className={`status ${r.status}`}><i>{statusIcon[r.status]}</i>{statusText[r.status]}</span><span className="detail-link">查看详情 <ArrowRight size={17}/></span></div>
-        </button>)}
+    {/* 路径列表：判断依据 / 缺少信息 / 官方来源 / 加入计划 */}
+    <section className="service-section" aria-label="政策路径">
+      <h2>政策路径</h2>
+      {policies.length ? <div className="path-list">
+        {policies.map((r, i) => <PathCard key={r.id} result={r} index={i}
+          onDetail={(x) => onNavigate('/policy-detail/' + encodeURIComponent(x.id))}
+          added={addedIds.includes(r.id)} onAdd={addToPlan} adding={addingId === r.id}/>)}
       </div> : <p className="exp-hint">当前目标不涉及具体政策核对；可查看「来港生活」指南。</p>}
-      {goalResults.some(g => g.goalId === 'permit' && g.status === 'ineligible') && <p className="exp-hint">港澳通行证仅适用于内地中国居民；你可在「来港生活」指南查看旅行证件安排。</p>}
+      {addMsg && <p className="exp-hint" role="status">{addMsg}</p>}
     </section>
 
-    {/* 待办 */}
-    <section className="service-section" aria-label="待办清单">
-      <div className="section-heading"><h2>待办清单</h2><button onClick={recompute} disabled={todoBusy==='__all__'}>{todoBusy==='__all__'?'计算中…':'按最新资料重新计算'} <RefreshCw size={15}/></button></div>
-      {todos.length ? goalGroups.map(goalId => <div key={goalId} className="todo-group">
-        <h3>{GOAL_NAME[goalId] || goalId}</h3>
-        <ul className="todo-list">
-          {todos.filter(t => t.goal === goalId).map(t => <li key={t.id} className={t.done ? 'done' : ''}>
-            <label className="todo-check">
-              <input type="checkbox" checked={t.done} disabled={todoBusy===t.id} onChange={() => toggleTodo(t)}/>
-              <span className="todo-box" aria-hidden="true">{t.done&&<Check size={13} strokeWidth={3}/>}</span>
-            </label>
-            {editingTodo === t.id ? <span className="todo-edit"><input value={editTitle} onChange={e=>setEditTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveTodoTitle(t);if(e.key==='Escape')setEditingTodo(null);}} aria-label="编辑待办标题"/><button onClick={()=>saveTodoTitle(t)}>保存</button></span>
-              : <span className="todo-body"><strong>{t.title}</strong><small>{t.detail}{t.done && t.doneAt ? `（完成于 ${hkTime(t.doneAt)}）` : ''}</small></span>}
-            <span className="todo-actions">
-              <button aria-label={`编辑待办：${t.title}`} onClick={() => { setEditingTodo(t.id); setEditTitle(t.title); }}><Pencil size={14}/></button>
-            </span>
-          </li>)}
-        </ul>
-      </div>) : <p className="exp-hint">暂无待办；修改资料或重新计算后会生成。</p>}
-      <p className="exp-hint">学生签证的材料清单与填写模板见「来港生活」指南。</p>
-    </section>
-
-    {/* 来港生活入口 */}
-    <section className="service-section" aria-label="来港生活">
-      <h2>来港生活与旅行</h2>
-      <div className="guide-links">
-        <button onClick={() => onNavigate('/guides#id-card')}>香港身份证办理指引 <ArrowRight size={15}/></button>
-        <button onClick={() => onNavigate('/guides#transport')}>内地 ⇄ 香港交通与口岸 <ArrowRight size={15}/></button>
-        <button onClick={() => onNavigate('/guides#permit')}>港澳通行证与签注入口 <ArrowRight size={15}/></button>
-        <button onClick={() => onNavigate('/guides#travel')}>旅游准备与建议 <ArrowRight size={15}/></button>
-        <button onClick={() => onNavigate('/guides#student-kit')}>学生签证材料与模板 <ArrowRight size={15}/></button>
-      </div>
-    </section>
-
-    {/* 侧边栏：AI 助手入口（打开全局对话）/ 资料 / 提醒 */}
-    <aside className="service-side" aria-label="个人助理">
-      <section className="side-card chat-entry-card" aria-label="AI 助手">
-        <div className="side-card-head"><h3><Sparkles size={16}/> AI 助手</h3><span className="chat-memory-badge">基于你的记忆</span></div>
-        <p className="exp-hint">结合你保存的资料与当前页面回答；跨页面保留同一份对话。只回答问题，不会替你改资料或加待办。</p>
-        <button className="primary side-open-chat" onClick={onOpenChat}><Bot size={17}/> 打开 AI 问答</button>
-      </section>
-
-      <section className="side-card" aria-label="我的资料">
-        <div className="side-card-head"><h3>我的资料</h3><span className={`session-note`}>匿名会话 · 本浏览器</span></div>
-        <div className="side-goals">{(savedProfile.goals || []).map(g => <span key={g} className="goal-chip on">{GOALS.find(x => x.id === g)?.short || g}</span>)}</div>
-        <dl className="profile-brief">
-          <div><dt>所在地</dt><dd>{savedProfile.location === 'hk' ? '香港' : savedProfile.location === 'mainland' ? '中国内地' : savedProfile.location === 'overseas' ? '其他地区' : '--'}</dd></div>
-          <div><dt>居民身份</dt><dd>{savedProfile.residency === 'mainland' ? '内地中国居民' : savedProfile.residency === 'nonmainland' ? '非内地居民' : '--'}</dd></div>
-          <div><dt>在港身份</dt><dd>{savedProfile.hkStatus === 'student' ? '学生' : savedProfile.hkStatus === 'worker' ? '工作' : savedProfile.hkStatus === 'visitor' ? '访客' : savedProfile.hkStatus === 'none' ? '暂无' : '--'}</dd></div>
-          <div><dt>最高学历</dt><dd>{savedProfile.education ? ({bachelor:'学士',master:'硕士',doctor:'博士',other:'其他'}[savedProfile.education] || '--') : '--'}</dd></div>
-        </dl>
-        <div className="side-actions">
-          <button onClick={() => onEditProfile('basics')}>修改资料</button>
-          <button className="danger" onClick={() => setShowDeleteConfirm(true)}><Trash2 size={14}/> 删除资料</button>
-        </div>
-        {showDeleteConfirm && <div className="confirm-box" role="alertdialog" aria-label="确认删除资料">
-          <p>将删除服务端保存的全部个人资料（目标、问卷答案、待办进度、提醒设置）。此操作不可恢复。</p>
-          <div className="confirm-actions">
-            <button className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await deleteMemory(); onNavigate('/'); } finally { setDeleting(false); setShowDeleteConfirm(false); } }}>确认删除</button>
-            <button onClick={() => setShowDeleteConfirm(false)}>先不删</button>
-          </div>
-        </div>}
-      </section>
-
-      <section className="side-card" aria-label="邮箱提醒">
-        <div className="side-card-head"><h3>邮箱提醒</h3>{remState && !remState.available && <span className="badge-off">未接入</span>}</div>
-        {remState?.reminder ? <p className="rem-current">当前：{remState.reminder.paused ? '已暂停' : '已设置'} · {remState.reminder.time}（香港时间）· {remState.reminder.contact}</p> : <p className="rem-current">尚未设置提醒。</p>}
-        <label className="rem-field">邮箱地址<input type="email" value={remForm.contact} onChange={e => setRemForm(f => ({ ...f, channel: 'email', contact: e.target.value }))} placeholder="you@example.com"/></label>
-        <label className="rem-field">每天提醒时间<input type="time" value={remForm.time} onChange={e => setRemForm(f => ({ ...f, time: e.target.value }))}/></label>
-        <div className="rem-actions">
-          <button className="primary sm" disabled={remBusy || !remForm.contact.trim()} onClick={() => submitReminder(false)}>保存提醒</button>
-          {remState?.reminder && !remState.reminder.paused && <button disabled={remBusy} onClick={() => submitReminder(true)}>暂停</button>}
-          {remState?.reminder && <button disabled={remBusy} onClick={cancelReminder}>取消提醒</button>}
-        </div>
-        {remMessage && <p className="rem-note" role="status">{remMessage}</p>}
-        {remError && <p className="inline-error" role="alert">{remError}</p>}
-        {remState && !remState.available && <p className="rem-note">提醒渠道尚未接入（需要部署环境配置邮件凭据与调度器）；你的偏好已保存，接入后自动生效，不会假装发送。</p>}
-      </section>
-    </aside>
+    <p className="plan-progress-note">匹配结果为初步核对，不代表符合政策或申请获批；官方要求以入境事务处及相关部门公布为准。</p>
   </main>;
 }

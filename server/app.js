@@ -121,7 +121,10 @@ function mergeTodos(derived, stored) {
 function saveMemorySession(sessionId, { profile, todos }) {
   const clean = sanitizeProfile(profile);
   const derived = deriveTodos(clean);
-  const mergedTodos = mergeTodos(derived, todos);
+  /* 合并以服务端已存待办为准（保留完成状态与标题编辑）；客户端todos仅在无存量时作为初始值 */
+  const existing = loadSession(sessionId)?.todos || [];
+  const stored = existing.length ? existing : (todos || []);
+  const mergedTodos = mergeTodos(derived, stored);
   const plan = computePlan(clean);
   const session = {
     goals: clean.goals,
@@ -140,7 +143,7 @@ function saveMemorySession(sessionId, { profile, todos }) {
 function statusLabel(status) {
   return { ready: '目前可继续办理', prerequisite: '先完成前置事项', needs_info: '需要补充信息', ineligible: '当前路径不适用' }[status] || status;
 }
-const GOAL_NAME = { study: '来港读书', stay: '毕业后留港', work: '来港工作', travel: '来港旅游', permit: '办理港澳通行证及签注' };
+const GOAL_NAME = { study: '来港读书', stay: '毕业后留港', work: '来港工作' };
 
 function briefContext(session) {
   const plan = session?.plan;
