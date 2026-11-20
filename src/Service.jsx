@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, CircleHelp, Pencil, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Bot, Check, CircleHelp, Pencil, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { GOALS, GOAL_NAME, statusText, statusIcon, checkText } from './lib/constants.js';
-import { getMemory, deleteMemory, patchTodo, recomputeTodos, getReminders, saveReminder, deleteReminder, aiStatus, chatStream } from './lib/api.js';
+import { getMemory, deleteMemory, patchTodo, recomputeTodos, getReminders, saveReminder, deleteReminder } from './lib/api.js';
 
-const HK_TZ = 'Asia/Hong_Kong';
-function hkTime(iso) {
+const HK_TZ = 'Asia/Hong_Kong';function hkTime(iso) {
   if (!iso) return '';
   try { return new Date(iso).toLocaleString('zh-Hans-CN', { timeZone: HK_TZ, hour12: false }); } catch { return iso; }
 }
@@ -26,9 +25,7 @@ function goalAdvice(g, pendingTodos) {
   return { tone: 'ineligible', text: '当前路径不适用；可查看其他经核实的路径或调整资料。' };
 }
 
-const CHAT_CHIPS = ['下一步该做什么？', '我的待办有哪些没完成？', '总结一下我的情况'];
-
-export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNavigate }) {
+export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNavigate, onOpenChat }) {
   const [memory, setMemory] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -44,17 +41,6 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
   const [remMessage, setRemMessage] = useState('');
   const [remError, setRemError] = useState('');
   const [remBusy, setRemBusy] = useState(false);
-
-  /* 聊天 */
-  const [aiOk, setAiOk] = useState('checking'); /* checking | ready | unavailable */
-  const [messages, setMessages] = useState([]);
-  const [chatInput, setChatInput] = useState('');
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatError, setChatError] = useState('');
-  const chatRef = useRef(null);
-  const listRef = useRef(null);
-  const drawerListRef = useRef(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -75,13 +61,6 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       if (d.reminder) setRemForm({ channel: d.reminder.channel || 'email', contact: d.reminder.contact || '', time: d.reminder.time || '09:00' });
     }).catch(() => setRemState(null));
   }, []);
-
-  useEffect(() => {
-    aiStatus().then((s) => setAiOk(s.available ? 'ready' : 'unavailable')).catch(() => setAiOk('unavailable'));
-    return () => chatRef.current?.abort();
-  }, []);
-
-  useEffect(() => { [listRef.current, drawerListRef.current].forEach(el => { if (el) el.scrollTop = el.scrollHeight; }); }, [messages, drawerOpen]);
 
   const plan = memory?.plan;
   const todos = memory?.todos || [];
@@ -135,34 +114,6 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
     finally { setRemBusy(false); }
   };
 
-  const ask = async (preset) => {
-    const text = typeof preset === 'string' ? preset : chatInput;
-    if (!text.trim() || chatBusy) return;
-    if (typeof preset !== 'string') setChatInput('');
-    chatRef.current?.abort();
-    const controller = new AbortController();
-    chatRef.current = controller;
-    setChatBusy(true); setChatError('');
-    setMessages(m => [...m, { role: 'user', text }, { role: 'ai', text: '' }]);
-    try {
-      const result = await chatStream({
-        kind: 'general',
-        question: text,
-        signal: controller.signal,
-        onDelta: (chunk) => setMessages(m => { const copy = [...m]; copy[copy.length - 1] = { role: 'ai', text: copy[copy.length - 1].text + chunk }; return copy; })
-      });
-      if (result.available === false) {
-        setMessages(m => m.slice(0, -1));
-        setChatError('聊天暂不可用（未配置 AI 模型）。规则结果、待办与浏览功能不受影响。');
-      }
-    } catch (e) {
-      setMessages(m => m.slice(0, -1));
-      setChatError(e?.message || '回答中断，请重试。');
-    } finally {
-      setChatBusy(false);
-    }
-  };
-
   if (loading && !memory) return <main className="policy-page"><div className="loading-list" aria-live="polite"><div className="spinner"/> 正在读取你的资料…</div></main>;
 
   if (loadError && !memory) return <main className="policy-page"><div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法读取资料</h2><p>{loadError}</p><button className="primary" onClick={refresh}>重试 <RotateCcw size={17}/></button></div></main>;
@@ -180,24 +131,6 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
   const policies = plan.policies || [];
   const goalGroups = [...new Set(todos.map(t => t.goal))];
   const savedProfile = memory.profile || {};
-
-  /* 聊天主体：侧栏卡与悬浮抽屉共用同一份对话状态 */
-  const renderChat = (ref) => <>
-    {aiOk === 'checking' && <p className="exp-hint">正在连接 AI…</p>}
-    {aiOk === 'unavailable' && <p className="exp-hint">聊天暂不可用（未配置 AI 模型）。规则结果与待办不受影响。</p>}
-    {aiOk === 'ready' && <>
-      <div className="chat-list" ref={ref} aria-live="polite">
-        {messages.length === 0 && <p className="exp-hint">回答基于你的最新资料与已核实政策，不会改变规则结论、编造政策或承诺获批。</p>}
-        {messages.map((m, i) => <div key={i} className={`chat-msg ${m.role}`}>{m.text || (m.role === 'ai' ? '…' : '')}</div>)}
-      </div>
-      <div className="exp-chips">{CHAT_CHIPS.map(q => <button key={q} disabled={chatBusy} onClick={() => ask(q)}>{q}</button>)}</div>
-      <div className="chat-input-row">
-        <textarea value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} rows={2} aria-label="向助手提问" placeholder="写下你的问题…"/>
-        <button onClick={() => ask()} disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '回答中' : '发送'}</button>
-      </div>
-      {chatError && <p className="inline-error" role="alert">{chatError}</p>}
-    </>}
-  </>;
 
   return <main className="service-page">
     <div className="service-top">
@@ -270,11 +203,12 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       </div>
     </section>
 
-    {/* 侧边栏：聊天（第一位）/ 资料 / 提醒 */}
+    {/* 侧边栏：AI 助手入口（打开全局对话）/ 资料 / 提醒 */}
     <aside className="service-side" aria-label="个人助理">
-      <section className="side-card chat-card chat-primary" aria-label="和助手聊两句">
-        <div className="side-card-head"><h3><Sparkles size={16}/> 问助手</h3><span className="chat-memory-badge">基于你的记忆</span></div>
-        {renderChat(listRef)}
+      <section className="side-card chat-entry-card" aria-label="AI 助手">
+        <div className="side-card-head"><h3><Sparkles size={16}/> AI 助手</h3><span className="chat-memory-badge">基于你的记忆</span></div>
+        <p className="exp-hint">结合你保存的资料与当前页面回答；跨页面保留同一份对话。只回答问题，不会替你改资料或加待办。</p>
+        <button className="primary side-open-chat" onClick={onOpenChat}><Bot size={17}/> 打开 AI 问答</button>
       </section>
 
       <section className="side-card" aria-label="我的资料">
@@ -314,14 +248,5 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
         {remState && !remState.available && <p className="rem-note">提醒渠道尚未接入（需要部署环境配置邮件凭据与调度器）；你的偏好已保存，接入后自动生效，不会假装发送。</p>}
       </section>
     </aside>
-
-    {/* 悬浮 AI 入口：滚动到任何位置都可打开聊天抽屉（与侧栏共享对话） */}
-    <button type="button" className={`chat-fab ${drawerOpen ? 'open' : ''}`} aria-label={drawerOpen ? '关闭 AI 助手' : '打开 AI 助手'} aria-expanded={drawerOpen} onClick={() => setDrawerOpen(o => !o)}>
-      {drawerOpen ? <X size={22}/> : <Sparkles size={22}/>}
-    </button>
-    <div className={`chat-drawer ${drawerOpen ? 'open' : ''}`} role="dialog" aria-label="问助手">
-      <div className="drawer-head"><strong><Sparkles size={15}/> 问助手</strong><span className="chat-memory-badge">基于你的记忆</span><button type="button" className="drawer-close" aria-label="关闭" onClick={() => setDrawerOpen(false)}><X size={16}/></button></div>
-      {renderChat(drawerListRef)}
-    </div>
   </main>;
 }

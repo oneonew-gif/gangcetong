@@ -1,8 +1,8 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleHelp, RotateCcw, Sparkles } from 'lucide-react';
 import { initial, GOALS, GOAL_NAME, labels, statusText, statusIcon, stepTitle, stepSub, buildSteps, validate, stepDone, fieldNames, intentToGoals } from './lib/constants.js';
 import { nationalities, nationalityExtras, nationalityOptionText } from '../shared/nationalities.js';
-import { getGoals, saveMemory, computePlan } from './lib/api.js';
+import { aiStatus, chatStream, getGoals, saveMemory, computePlan } from './lib/api.js';
 import { getSessionId } from './lib/session.js';
 import { nationalityLabel } from '../shared/nationalities.js';
 
@@ -134,7 +134,7 @@ function DatePicker({label,value,onChange,help,placeholder='例如 2026-09-15',h
 }
 function Input({label,value,onChange,type='text',placeholder='',min,max,suffix,inputMode,highlight=false}) { return <label className={`field ${highlight?'field-brought':''}`}><span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span><span className="input-wrap"><input type={type} inputMode={inputMode} value={value} min={min} max={max} placeholder={placeholder} onChange={e=>onChange(e.target.value)}/>{suffix&&<span>{suffix}</span>}</span></label>; }
 function YesNo({label,value,onChange,help,highlight=false,options}) { return <div><Choice label={label} value={value} onChange={onChange} options={options||Object.entries(labels.yesNo)} compact highlight={highlight}/>{help&&<p className="field-help">{help}</p>}</div>; }
-function Header({onHome,showBack=false,onBack}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right"><span className="header-caption">找到适合你的来港路径</span>{showBack&&<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>}</div></div></header>; }
+function Header({onHome,showBack=false,onBack,onMatch}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right">{showBack?<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>:<nav className="header-nav" aria-label="站内导航"><button className="header-link current" aria-current="page" onClick={onHome}>首页</button><button className="header-link" onClick={onMatch}>政策匹配</button></nav>}</div></div></header>; }
 
 /* ---------- 目标多选 + 目标-条件映射（问卷第一问） ---------- */
 
@@ -182,6 +182,7 @@ export default function App() {
   const [mapError,setMapError]=useState(false);
   const [saving,setSaving]=useState(false);
   const [fieldError,setFieldError]=useState('');
+  const [chatOpen,setChatOpen]=useState(false);
   const [results,setResults]=useState([]);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
@@ -298,25 +299,21 @@ export default function App() {
 
   /* 目标增删在问卷第一问（GoalPicker）完成，无需独立侧栏导航 */
 
-  return <><Header onHome={goHome} showBack={view!=='home'} onBack={back}/>
-    {view==='home'&&<main className="home">
-      <div className="home-grid">
-        <section className="home-copy">
-          <div className="eyebrow"><span className="eyebrow-line"/> 香港政策导航</div>
-          <h1>看清政策，<br/><em>找到来港的方向。</em></h1>
-          <button className="primary home-cta" onClick={startQuiz}>开始匹配 <ArrowRight size={19}/></button>
-          <div className="privacy-note"><span className="tiny-circle"/> 无需登录 · 不上传证件</div>
-        </section>
-        <div className="home-art" aria-hidden="true">
-          <div className="art-ring ring-one"/><div className="art-ring ring-two"/><div className="art-ring ring-three"/>
-          <div className="art-panel"><div className="panel-top"><span className="panel-symbol">港</span><span>把复杂的政策<br/>理成清晰的路</span></div><div className="panel-path"><i/><i/><i/></div><div className="panel-bottom"><span>你的情况</span><span>适用政策</span><span>下一步</span></div></div>
-          <div className="art-stamp">01 — 03<br/>一步一步来</div>
+  return <><Header onHome={goHome} showBack={view!=='home'} onBack={back} onMatch={startQuiz}/>
+    {view==='home'&&<main className="home home-v3">
+      <section className="home-hero">
+        <div className="hero-eyebrow"><span className="hero-dash"/>香港政策导航<span className="hero-dash"/></div>
+        <h1>看清政策，<br/><em>找到来港的方向。</em></h1>
+        <p className="hero-sub">回答几个问题，找到适合你的来港路径。</p>
+        <button className="primary home-cta" onClick={startQuiz}>开始匹配 <ArrowRight size={20}/></button>
+        <p className="hero-privacy">无需登录 · 不上传证件</p>
+        <div className="hero-path" aria-label="流程：你的情况 → 适用政策 → 下一步">
+          <span className="path-node"><i/>你的情况</span><span className="path-line"/><span className="path-node"><i/>适用政策</span><span className="path-line"/><span className="path-node"><i/>下一步</span>
         </div>
-      </div>
-      <section className="describe-section">
-        <div><Sparkles size={22}/><span>也可以用自己的话描述情况</span></div>
-        <div className="describe-row"><input aria-label="描述你的情况" value={describe} onChange={e=>setDescribe(e.target.value)} placeholder="例如：我在香港读硕士，今年毕业，还没有拿到工作邀请"/><button onClick={parse} disabled={parseState.loading}>{parseState.loading?'整理中':'帮我整理'}</button></div>
-        {parseState.error&&<p className="inline-error" role="alert">{parseState.error}</p>}
+      </section>
+      <section className="home-second">
+        <h2>让复杂政策，变得更清楚</h2>
+        <p>从了解条件，到看清下一步。</p>
       </section>
     </main>}
 
@@ -326,13 +323,17 @@ export default function App() {
         {stepSub[current]&&<p className="mobile-sub">{stepSub[current]}</p>}
         {bringBanner}
         <div className="step-content" key={current}>
-          {current==='goals'&&<GoalPicker
+          {current==='goals'&&<><GoalPicker
             selected={profile.goals}
             onToggle={toggleGoal}
             goalMap={goalsData?.goalMap}
             mapError={mapError}
             onRetryMap={()=>{setMapError(false);}}
-          />}
+          /><section className="describe-section describe-quiz">
+            <div><Sparkles size={18}/><span>也可以用自己的话描述情况（帮我整理）</span></div>
+            <div className="describe-row"><input aria-label="描述你的情况" value={describe} onChange={e=>setDescribe(e.target.value)} placeholder="例如：我在香港读硕士，今年毕业，还没有拿到工作邀请"/><button onClick={parse} disabled={parseState.loading}>{parseState.loading?'整理中':'帮我整理'}</button></div>
+            {parseState.error&&<p className="inline-error" role="alert">{parseState.error}</p>}
+          </section></>}
           {current==='basics'&&<><Input label="你的年龄" value={profile.age} type="number" min="16" max="100" placeholder="例如 25" onChange={v=>update('age',v)} suffix="岁" highlight={h('age')}/><Select label="你目前在哪里？" value={profile.location} onChange={v=>update('location',v)} options={Object.entries(labels.location)} highlight={h('location')}/><Select label="你的居民身份" value={profile.residency} onChange={v=>update('residency',v)} options={Object.entries(labels.residency)} highlight={h('residency')}/><NationalitySelect label="你的国籍 / 地区" value={profile.nationality} onChange={v=>update('nationality',v)} highlight={h('nationality')}/><Select label="你目前在香港的身份" value={profile.hkStatus} onChange={v=>update('hkStatus',v)} options={Object.entries(labels.hkStatus)} highlight={h('hkStatus')}/></>}
           {current==='study'&&<>{YesNoSlot('已获得香港院校录取吗？','admissionOffer',update,profile,h)}{profile.admissionOffer==='no'&&<p className="section-note accent-note">未获录取也没关系：提交后会生成「找学校／取得录取」前置任务，不会把你判为无路可走。</p>}{profile.admissionOffer==='yes'&&<>{YesNoSlot('你是否计划修读全日制或经过香港本地评审认可的本地专上课程？','eligibleCourse',update,profile,h,'本地专上课程指中学教育之后的高等教育课程，通常包括大学本科、硕士、博士、副学士、高级文凭等。')}{YesNoSlot('院校或个人可以担任在港保证人吗？','sponsor',update,profile,h)}{YesNoSlot('可提供学习期间的经济证明吗？','financialProof',update,profile,h)}</>}</>}
           {current==='graduate'&&<>{YesNoSlot('你曾持学生签证在香港修读课程吗？','nonLocalStudent',update,profile,h)}{profile.nonLocalStudent==='no'&&<p className="section-note accent-note">IANG 面向曾在港就读的非本地毕业生。可以先叠加「来港读书」目标，学业完成后自动衔接这一步。</p>}{profile.nonLocalStudent==='yes'&&<>{YesNoSlot('课程是否由香港认可院校开办，且全日制、经本地评审？','hkAccredited',update,profile,h)}{YesNoSlot('课程修业期是否不少于一个学年？','courseYear',update,profile,h)}<DatePicker label="毕业证书上的毕业日期" value={profile.graduationDate} onChange={v=>update('graduationDate',v)} help="点击日历选择日期，格式 YYYY-MM-DD；未毕业可以留空。" highlight={h('graduationDate')}/></>}</>}
@@ -373,11 +374,108 @@ export default function App() {
       {!loading&&!error&&<div className="results-bottom service-entry"><span>需要待办、提醒与 AI 追问？</span><button className="primary" onClick={()=>navigate('/service')}>进入我的服务页 <ArrowRight size={17}/></button></div>}
     </main>}
 
-    {view==='service'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开服务页…</p></main>}><ServicePage profile={profile} onEditProfile={(target)=>editFromService(target)} onGoQuiz={()=>{setBrought(null);setStep(0);setVisited(0);navigate('/quiz');}} onNavigate={navigate}/></Suspense></ChunkBoundary>}
+    {view==='service'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开服务页…</p></main>}><ServicePage profile={profile} onEditProfile={(target)=>editFromService(target)} onGoQuiz={()=>{setBrought(null);setStep(0);setVisited(0);navigate('/quiz');}} onNavigate={navigate} onOpenChat={()=>setChatOpen(true)}/></Suspense></ChunkBoundary>}
 
     {view==='guides'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开指南…</p></main>}><GuidesPage onNavigate={navigate}/></Suspense></ChunkBoundary>}
 
     {view==='detail'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开详情…</p></main>}><PolicyDetail policyId={route.id} profile={profile} onSupplement={()=>editFromService('talent')} onEdit={()=>navigate('/summary')} onNavigate={navigate}/></Suspense></ChunkBoundary>}
+
+    {/* 全局浮动 AI 问答：默认收起，跨页面保留对话 */}
+    <FloatingChat view={view} open={chatOpen} setOpen={setChatOpen}/>
+  </>;
+}
+
+/* ---------- 全局 AI 政策问答：右下角浮动 bot（默认收起）+ 聊天弹窗，跨页面保留对话 ---------- */
+
+const HOME_SAMPLES = ['我可以申请哪些来港政策？', 'IANG 和高才通有什么区别？'];
+const HOME_WELCOME = '你好，我是港策通小助手。想了解哪项政策？也可以直接说说你的情况。';
+const PAGE_NAMES = { home: '首页', quiz: '问卷', summary: '确认页', results: '结果页', service: '服务页', guides: '来港生活指南', detail: '政策详情' };
+const CONFIRM_NOTE = '助手只回答问题；修改填写内容或添加待办前，会先征求你的确认，不会替你直接改动。';
+const CHAT_KEY = 'gct.chat.v1';
+
+function FloatingChat({ view, open, setOpen }) {
+  const [aiOk,setAiOk]=useState('checking');
+  /* 对话持久化（sessionStorage）：切换页面、刷新后都保留 */
+  const [messages,setMessages]=useState(()=>{
+    try{
+      const arr=JSON.parse(sessionStorage.getItem(CHAT_KEY));
+      if(Array.isArray(arr)&&arr.length)return arr;
+    }catch{/* 忽略损坏数据 */}
+    return [{role:'ai',text:HOME_WELCOME}];
+  });
+  const [chatInput,setChatInput]=useState('');
+  const [chatBusy,setChatBusy]=useState(false);
+  const [chatError,setChatError]=useState('');
+  const listRef=useRef(null);
+  const abortRef=useRef(null);
+  const prevView=useRef(view);
+  useEffect(()=>{
+    aiStatus().then(s=>setAiOk(s.available?'ready':'unavailable')).catch(()=>setAiOk('unavailable'));
+    return()=>abortRef.current?.abort();
+  },[]);
+  /* 页面切换：保留对话并插入提示，避免混淆政策语境 */
+  useEffect(()=>{
+    if(prevView.current===view)return;
+    const from=prevView.current;
+    prevView.current=view;
+    setMessages(m=> m.length>1 ? [...m,{role:'sys',text:`已从「${PAGE_NAMES[from]}」切换到「${PAGE_NAMES[view]}」。AI 会结合当前页面内容回答；不同政策的条件与结论互相独立，请注意语境。`}] : m);
+  },[view]);
+  useEffect(()=>{if(open&&listRef.current)listRef.current.scrollTop=listRef.current.scrollHeight;},[messages,open,chatBusy]);
+  useEffect(()=>{try{sessionStorage.setItem(CHAT_KEY,JSON.stringify(messages.slice(-60)));}catch{/* 隐私模式下忽略 */}},[messages]);
+  const ask=async(preset)=>{
+    const text=typeof preset==='string'?preset:chatInput;
+    if(!text.trim()||chatBusy)return;
+    if(typeof preset!=='string')setChatInput('');
+    abortRef.current?.abort();
+    const controller=new AbortController();
+    abortRef.current=controller;
+    setChatBusy(true);setChatError('');
+    setMessages(m=>[...m,{role:'user',text},{role:'ai',text:''}]);
+    try{
+      const result=await chatStream({
+        kind:'general',question:text,signal:controller.signal,
+        onDelta:chunk=>setMessages(m=>{const c=[...m];c[c.length-1]={role:'ai',text:c[c.length-1].text+chunk};return c;})
+      });
+      if(controller.signal.aborted)return;
+      if(result.available===false){
+        setMessages(m=>m.slice(0,-1));
+        setChatError('AI 模型暂未接通，聊天不可用。政策匹配与浏览不受影响——这里不会用固定回复冒充真实 AI。');
+      }
+    }catch(e){
+      if(controller.signal.aborted)return;
+      setMessages(m=>m.slice(0,-1));
+      setChatError((e?.message||'回答中断')+'，请重试。');
+    }finally{
+      if(abortRef.current===controller){abortRef.current=null;setChatBusy(false);}
+    }
+  };
+  /* 问卷/确认页底部有「上一步 / 继续 / 提交」按钮：bot 与弹窗整体抬高避让 */
+  const raised=view==='quiz'||view==='summary';
+  return <>
+    {open&&<section className={`home-chat ${raised?'raised':''}`} role="dialog" aria-label="AI 政策问答">
+      <div className="home-chat-head">
+        <span className="home-chat-bot" aria-hidden="true"><Bot size={20}/></span>
+        <div><strong>AI 政策问答</strong><span>当前页面：{PAGE_NAMES[view]||'首页'}{view==='detail'?'（结合该政策内容回答）':''}</span></div>
+        <button className="home-chat-close" aria-label="关闭问答" onClick={()=>setOpen(false)}>×</button>
+      </div>
+      <div className="home-chat-list" ref={listRef} aria-live="polite">
+        {messages.map((m,i)=><div key={i} className={`chat-msg ${m.role}`}>{m.text||(m.role==='ai'?'…':'')}</div>)}
+      </div>
+      {aiOk==='unavailable'&&<p className="home-chat-note" role="note">AI 模型暂未接通，聊天暂不可用；政策匹配与浏览不受影响。这里不会用固定回复冒充真实 AI。</p>}
+      {aiOk!=='unavailable'&&<div className="home-chat-samples">
+        {HOME_SAMPLES.map(q=><button key={q} disabled={chatBusy} onClick={()=>ask(q)}>{q}<ArrowRight size={14} aria-hidden="true"/></button>)}
+      </div>}
+      <div className="home-chat-input">
+        <input value={chatInput} onChange={e=>setChatInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();ask();}}} aria-label="输入你的问题" placeholder={aiOk==='unavailable'?'当前不可用':aiOk==='checking'?'正在连接 AI…':'输入你的问题…'} disabled={aiOk!=='ready'||chatBusy}/>
+        <button aria-label="发送" onClick={()=>ask()} disabled={aiOk!=='ready'||chatBusy||!chatInput.trim()}>{chatBusy?'…':'➤'}</button>
+      </div>
+      <p className="home-chat-foot">回答供初步参考 · 政策以官方为准<br/><span className="foot-confirm">{CONFIRM_NOTE}</span></p>
+      {chatError&&<p className="inline-error home-chat-error" role="alert">{chatError}</p>}
+    </section>}
+    <div className={`home-fab-wrap ${raised?'raised':''}`}>
+      {!open&&<span className="home-fab-label" aria-hidden="true">问问 AI</span>}
+      <button className="home-fab" aria-label={open?'收起 AI 政策问答':'打开 AI 政策问答'} aria-expanded={open} onClick={()=>setOpen(o=>!o)}><Bot size={27}/></button>
+    </div>
   </>;
 }
 
