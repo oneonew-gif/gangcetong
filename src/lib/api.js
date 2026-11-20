@@ -141,6 +141,48 @@ export function deleteReminder(signal) {
   return fetchJson('/api/reminders', { method: 'DELETE', signal, timeout: 10000 });
 }
 
+/* ----- 我的计划 + 邮箱辅助推进 ----- */
+
+export function getPlanState(signal) {
+  return fetchJson('/api/plan/state', { signal, timeout: 10000 });
+}
+
+export function addPlanItem(body, signal) {
+  return fetchJson('/api/plan/items', { method: 'POST', body, signal, timeout: 10000 });
+}
+
+export function patchPlanItem(body, signal) {
+  return fetchJson('/api/plan/items', { method: 'PATCH', body, signal, timeout: 10000 });
+}
+
+export function confirmPlanUpdate(id, edits, signal) {
+  return fetchJson('/api/plan/confirmations/confirm', { method: 'POST', body: { id, edits }, signal, timeout: 15000 });
+}
+
+export function ignorePlanUpdate(id, signal) {
+  return fetchJson('/api/plan/confirmations/ignore', { method: 'POST', body: { id }, signal, timeout: 10000 });
+}
+
+export function undoPlanUpdate(id, signal) {
+  return fetchJson('/api/plan/confirmations/undo', { method: 'POST', body: { id }, signal, timeout: 10000 });
+}
+
+export function editPlanUpdate(id, body, signal) {
+  return fetchJson('/api/plan/confirmations', { method: 'PATCH', body: { id, ...body }, signal, timeout: 10000 });
+}
+
+export function syncPlanEmail({ demo = false, scope } = {}, signal) {
+  return fetchJson('/api/plan/email/sync', { method: 'POST', body: { demo, scope }, signal, timeout: 60000 });
+}
+
+export function disconnectPlanEmail(signal) {
+  return fetchJson('/api/plan/email/disconnect', { method: 'POST', body: {}, signal, timeout: 10000 });
+}
+
+export function getEmailAuthUrl(signal) {
+  return fetchJson('/api/plan/email/auth-url', { signal, timeout: 10000 });
+}
+
 /* ----- AI（服务端适配层） ----- */
 
 export function aiStatus(signal) {

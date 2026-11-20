@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleHelp, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleHelp, GripHorizontal, RotateCcw, Sparkles } from 'lucide-react';
 import { initial, GOALS, GOAL_NAME, labels, statusText, statusIcon, stepTitle, stepSub, buildSteps, validate, stepDone, fieldNames, intentToGoals } from './lib/constants.js';
 import { nationalities, nationalityExtras, nationalityOptionText } from '../shared/nationalities.js';
 import { aiStatus, chatStream, getGoals, saveMemory, computePlan } from './lib/api.js';
@@ -10,6 +10,7 @@ import { nationalityLabel } from '../shared/nationalities.js';
 const PolicyDetail = lazy(() => import('./PolicyDetail.jsx'));
 const ServicePage = lazy(() => import('./Service.jsx'));
 const GuidesPage = lazy(() => import('./Guides.jsx'));
+const PlanPage = lazy(() => import('./Plan.jsx'));
 
 let detailPrefetched = false;
 function prefetchDetail() {
@@ -79,6 +80,7 @@ function parseRoute() {
   if (path === '/results') return { name: 'results' };
   if (path === '/service') return { name: 'service' };
   if (path === '/guides') return { name: 'guides' };
+  if (path === '/plan') return { name: 'plan' };
   return { name: 'home' };
 }
 
@@ -134,7 +136,7 @@ function DatePicker({label,value,onChange,help,placeholder='例如 2026-09-15',h
 }
 function Input({label,value,onChange,type='text',placeholder='',min,max,suffix,inputMode,highlight=false}) { return <label className={`field ${highlight?'field-brought':''}`}><span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span><span className="input-wrap"><input type={type} inputMode={inputMode} value={value} min={min} max={max} placeholder={placeholder} onChange={e=>onChange(e.target.value)}/>{suffix&&<span>{suffix}</span>}</span></label>; }
 function YesNo({label,value,onChange,help,highlight=false,options}) { return <div><Choice label={label} value={value} onChange={onChange} options={options||Object.entries(labels.yesNo)} compact highlight={highlight}/>{help&&<p className="field-help">{help}</p>}</div>; }
-function Header({onHome,showBack=false,onBack,onMatch}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right">{showBack?<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>:<nav className="header-nav" aria-label="站内导航"><button className="header-link current" aria-current="page" onClick={onHome}>首页</button><button className="header-link" onClick={onMatch}>政策匹配</button></nav>}</div></div></header>; }
+function Header({onHome,showBack=false,onBack,onMatch,onPlan,current='home'}) { return <header className="site-header"><div className="header-inner"><button className="brand" onClick={onHome} aria-label="港策通首页"><span className="brand-mark"><span/></span><span>港策通</span></button><div className="header-right">{showBack?<button className="header-back" onClick={onBack}><ArrowLeft size={17}/> 返回</button>:null}<nav className="header-nav" aria-label="站内导航"><button className={`header-link ${current==='home'?'current':''}`} aria-current={current==='home'?'page':undefined} onClick={onHome}>首页</button><button className={`header-link ${current==='match'?'current':''}`} aria-current={current==='match'?'page':undefined} onClick={onMatch}>政策匹配</button><button className={`header-link ${current==='plan'?'current':''}`} aria-current={current==='plan'?'page':undefined} onClick={onPlan}>我的计划</button></nav></div></div></header>; }
 
 /* ---------- 目标多选 + 目标-条件映射（问卷第一问） ---------- */
 
@@ -299,14 +301,12 @@ export default function App() {
 
   /* 目标增删在问卷第一问（GoalPicker）完成，无需独立侧栏导航 */
 
-  return <><Header onHome={goHome} showBack={view!=='home'} onBack={back} onMatch={startQuiz}/>
+  return <><Header onHome={goHome} showBack={view!=='home'&&view!=='plan'} onBack={back} onMatch={startQuiz} onPlan={()=>navigate('/plan')} current={view==='home'?'home':view==='plan'?'plan':'match'}/>
     {view==='home'&&<main className="home home-v3">
       <section className="home-hero">
         <div className="hero-eyebrow"><span className="hero-dash"/>香港政策导航<span className="hero-dash"/></div>
         <h1>看清政策，<br/><em>找到来港的方向。</em></h1>
-        <p className="hero-sub">回答几个问题，找到适合你的来港路径。</p>
         <button className="primary home-cta" onClick={startQuiz}>开始匹配 <ArrowRight size={20}/></button>
-        <p className="hero-privacy">无需登录 · 不上传证件</p>
         <div className="hero-path" aria-label="流程：你的情况 → 适用政策 → 下一步">
           <span className="path-node"><i/>你的情况</span><span className="path-line"/><span className="path-node"><i/>适用政策</span><span className="path-line"/><span className="path-node"><i/>下一步</span>
         </div>
@@ -378,6 +378,8 @@ export default function App() {
 
     {view==='guides'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开指南…</p></main>}><GuidesPage onNavigate={navigate}/></Suspense></ChunkBoundary>}
 
+    {view==='plan'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开我的计划…</p></main>}><PlanPage onNavigate={navigate}/></Suspense></ChunkBoundary>}
+
     {view==='detail'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开详情…</p></main>}><PolicyDetail policyId={route.id} profile={profile} onSupplement={()=>editFromService('talent')} onEdit={()=>navigate('/summary')} onNavigate={navigate}/></Suspense></ChunkBoundary>}
 
     {/* 全局浮动 AI 问答：默认收起，跨页面保留对话 */}
@@ -389,9 +391,24 @@ export default function App() {
 
 const HOME_SAMPLES = ['我可以申请哪些来港政策？', 'IANG 和高才通有什么区别？'];
 const HOME_WELCOME = '你好，我是港策通小助手。想了解哪项政策？也可以直接说说你的情况。';
-const PAGE_NAMES = { home: '首页', quiz: '问卷', summary: '确认页', results: '结果页', service: '服务页', guides: '来港生活指南', detail: '政策详情' };
+const PAGE_NAMES = { home: '首页', quiz: '问卷', summary: '确认页', results: '结果页', service: '服务页', guides: '来港生活指南', detail: '政策详情', plan: '我的计划' };
 const CONFIRM_NOTE = '助手只回答问题；修改填写内容或添加待办前，会先征求你的确认，不会替你直接改动。';
 const CHAT_KEY = 'gct.chat.v1';
+const BOT_POS_KEY = 'gct.bot.pos.v1';
+const BOT_HINT_KEY = 'gct.bot.hint.v1';
+const FAB_SIZE = 56;
+
+function loadBotPos() {
+  try {
+    const p = JSON.parse(localStorage.getItem(BOT_POS_KEY));
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return { x: p.x, y: p.y };
+  } catch { /* 忽略损坏数据 */ }
+  return null;
+}
+function clampBotPos(x, y, vw, vh) {
+  const m = 8;
+  return { x: Math.min(Math.max(x, m), Math.max(m, vw - FAB_SIZE - m)), y: Math.min(Math.max(y, m), Math.max(m, vh - FAB_SIZE - m)) };
+}
 
 function FloatingChat({ view, open, setOpen }) {
   const [aiOk,setAiOk]=useState('checking');
@@ -406,13 +423,22 @@ function FloatingChat({ view, open, setOpen }) {
   const [chatInput,setChatInput]=useState('');
   const [chatBusy,setChatBusy]=useState(false);
   const [chatError,setChatError]=useState('');
+  const [botPos,setBotPos]=useState(loadBotPos);
+  const [viewport,setViewport]=useState(()=>({w:window.innerWidth,h:window.innerHeight}));
+  const [dragging,setDragging]=useState(false);
+  const [showHint,setShowHint]=useState(()=>{try{return !localStorage.getItem(BOT_HINT_KEY);}catch{return false;}});
   const listRef=useRef(null);
   const abortRef=useRef(null);
+  const dragRef=useRef(null);
   const prevView=useRef(view);
   useEffect(()=>{
     aiStatus().then(s=>setAiOk(s.available?'ready':'unavailable')).catch(()=>setAiOk('unavailable'));
-    return()=>abortRef.current?.abort();
+    const onResize=()=>setViewport({w:window.innerWidth,h:window.innerHeight});
+    window.addEventListener('resize',onResize);
+    return()=>{abortRef.current?.abort();window.removeEventListener('resize',onResize);};
   },[]);
+  /* 窗口缩放后自动修正位置，不允许拖到屏幕外 */
+  useEffect(()=>{setBotPos(p=>p?clampBotPos(p.x,p.y,viewport.w,viewport.h):p);},[viewport.w,viewport.h]);
   /* 页面切换：保留对话并插入提示，避免混淆政策语境 */
   useEffect(()=>{
     if(prevView.current===view)return;
@@ -422,6 +448,7 @@ function FloatingChat({ view, open, setOpen }) {
   },[view]);
   useEffect(()=>{if(open&&listRef.current)listRef.current.scrollTop=listRef.current.scrollHeight;},[messages,open,chatBusy]);
   useEffect(()=>{try{sessionStorage.setItem(CHAT_KEY,JSON.stringify(messages.slice(-60)));}catch{/* 隐私模式下忽略 */}},[messages]);
+  const consumeHint=()=>{try{localStorage.setItem(BOT_HINT_KEY,'1');}catch{}setShowHint(false);};
   const ask=async(preset)=>{
     const text=typeof preset==='string'?preset:chatInput;
     if(!text.trim()||chatBusy)return;
@@ -449,13 +476,58 @@ function FloatingChat({ view, open, setOpen }) {
       if(abortRef.current===controller){abortRef.current=null;setChatBusy(false);}
     }
   };
-  /* 问卷/确认页底部有「上一步 / 继续 / 提交」按钮：bot 与弹窗整体抬高避让 */
+
+  /* ----- 可拖动 bot：区分拖动与点击，位置持久化并限制在可视区域内 ----- */
+  const fabPos=botPos||{x:viewport.w-26-FAB_SIZE,y:viewport.h-26-FAB_SIZE};
+  const customPos=!!botPos;
+  const mobile=viewport.w<=680;
+  const resetPos=(e)=>{e.stopPropagation();try{localStorage.removeItem(BOT_POS_KEY);}catch{}setBotPos(null);};
+  const onFabPointerDown=(e)=>{
+    if(e.button!==0||e.pointerType==='touch')return; /* 触屏不做拖动，点击直达 */
+    const start=botPos||{x:viewport.w-26-FAB_SIZE,y:viewport.h-26-FAB_SIZE};
+    dragRef.current={sx:e.clientX,sy:e.clientY,ox:start.x,oy:start.y,moved:false};
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onFabPointerMove=(e)=>{
+    const d=dragRef.current;if(!d)return;
+    const dx=e.clientX-d.sx,dy=e.clientY-d.sy;
+    if(!d.moved&&Math.hypot(dx,dy)<6)return;
+    if(!d.moved){d.moved=true;setDragging(true);consumeHint();}
+    setBotPos(clampBotPos(d.ox+dx,d.oy+dy,viewport.w,viewport.h));
+  };
+  const onFabPointerUp=()=>{
+    const d=dragRef.current;dragRef.current=null;
+    setDragging(false);
+    if(!d)return;
+    if(d.moved){
+      setBotPos(p=>{const c=clampBotPos(p.x,p.y,viewport.w,viewport.h);try{localStorage.setItem(BOT_POS_KEY,JSON.stringify(c));}catch{}return c;});
+    }else{
+      consumeHint();
+      setOpen(o=>!o);
+    }
+  };
+
+  /* 聊天弹窗按 bot 所在位置自动选择展开方向，输入框和关闭按钮不超出屏幕 */
+  let popupStyle;
+  if(!mobile){
+    const h=Math.min(540,viewport.h-130),w=Math.min(380,viewport.w-28);
+    let left=fabPos.x+FAB_SIZE+14;
+    if(left+w>viewport.w-8)left=fabPos.x-w-14;
+    left=Math.min(Math.max(left,8),Math.max(8,viewport.w-w-8));
+    let top=fabPos.y+FAB_SIZE-h;
+    if(top<8)top=fabPos.y+FAB_SIZE+14;
+    top=Math.min(Math.max(top,8),Math.max(8,viewport.h-h-8));
+    popupStyle={left,top,right:'auto',bottom:'auto',width:w,height:h};
+  }
+  /* 问卷/确认页底部有「上一步 / 继续 / 提交」按钮：默认位置的 bot 与弹窗整体抬高避让；自定义位置尊重用户选择 */
   const raised=view==='quiz'||view==='summary';
+  const raisedCls=!customPos&&raised?'raised':'';
   return <>
-    {open&&<section className={`home-chat ${raised?'raised':''}`} role="dialog" aria-label="AI 政策问答">
+    {open&&<section className={`home-chat ${raisedCls}`} style={popupStyle} role="dialog" aria-label="AI 政策问答">
       <div className="home-chat-head">
         <span className="home-chat-bot" aria-hidden="true"><Bot size={20}/></span>
         <div><strong>AI 政策问答</strong><span>当前页面：{PAGE_NAMES[view]||'首页'}{view==='detail'?'（结合该政策内容回答）':''}</span></div>
+        {customPos&&<button className="home-chat-reset" aria-label="恢复默认位置" title="恢复默认位置" onClick={resetPos}><RotateCcw size={15}/></button>}
         <button className="home-chat-close" aria-label="关闭问答" onClick={()=>setOpen(false)}>×</button>
       </div>
       <div className="home-chat-list" ref={listRef} aria-live="polite">
@@ -472,9 +544,15 @@ function FloatingChat({ view, open, setOpen }) {
       <p className="home-chat-foot">回答供初步参考 · 政策以官方为准<br/><span className="foot-confirm">{CONFIRM_NOTE}</span></p>
       {chatError&&<p className="inline-error home-chat-error" role="alert">{chatError}</p>}
     </section>}
-    <div className={`home-fab-wrap ${raised?'raised':''}`}>
-      {!open&&<span className="home-fab-label" aria-hidden="true">问问 AI</span>}
-      <button className="home-fab" aria-label={open?'收起 AI 政策问答':'打开 AI 政策问答'} aria-expanded={open} onClick={()=>setOpen(o=>!o)}><Bot size={27}/></button>
+    <div className={`home-fab-wrap ${raisedCls} ${dragging?'dragging':''}`} style={customPos?{left:fabPos.x,top:fabPos.y,right:'auto',bottom:'auto'}:undefined}>
+      {showHint&&!open&&<span className="fab-hint" aria-hidden="true">按住拖动 · 点击提问</span>}
+      <button className="fab-side fab-drag-handle" aria-label="拖动调整 AI 入口位置" title="按住拖动调整位置"
+        onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerUp} onPointerCancel={onFabPointerUp}>
+        <GripHorizontal size={14}/>
+      </button>
+      {customPos&&!open&&<button className="fab-side fab-reset" aria-label="恢复默认位置" title="恢复默认位置" onClick={resetPos}><RotateCcw size={13}/></button>}
+      <button className="home-fab" aria-label={open?'收起 AI 政策问答':'打开 AI 政策问答'} aria-expanded={open}
+        onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerUp} onPointerCancel={onFabPointerUp}><Bot size={27}/></button>
     </div>
   </>;
 }

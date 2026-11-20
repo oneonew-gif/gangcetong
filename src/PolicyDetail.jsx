@@ -218,6 +218,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
       <h2>{view.name}</h2>
       <p className="detail-reason">{result.reason}</p>
       <div className="detail-route">当前核对路径 <strong>{result.route}</strong></div>
+      {onNavigate && <button className="supplement-button" onClick={() => onNavigate('/plan')}>在我的计划中跟进这项申请（邮箱辅助推进 + 准备清单）<ArrowRight size={17}/></button>}
       {result.id === 'ttps' && result.status === 'needs_info' && <button className="supplement-button" onClick={onSupplement}>补充高才通资料 <ArrowRight size={17}/></button>}
     </div>
 

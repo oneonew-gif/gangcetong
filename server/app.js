@@ -13,6 +13,7 @@ import { goals, goalMap, guides, studentVisaKit } from './content.js';
 import { loadSession, saveSession, deleteSession, redactProfile } from './store.js';
 import { llmStatus, chatStream, LlmUnavailable } from './llm.js';
 import { reminderStatus, normalizeReminder } from './reminders.js';
+import { registerPlanRoutes } from './plan.js';
 
 const distDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -429,6 +430,9 @@ export function createApp({ serveStatic = true } = {}) {
       res.json({ available: false, reason });
     }
   });
+
+  /* ----- 我的计划 + 邮箱辅助推进（统一进度系统；详情页只留入口） ----- */
+  registerPlanRoutes(app);
 
   if (serveStatic) {
     app.use(express.static(distDir, {
