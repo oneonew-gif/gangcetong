@@ -1,4 +1,6 @@
-/* 统一请求层：超时、取消、一次性重试、公共政策数据去重、AI 流式读取 */
+/* 统一请求层：超时、取消、一次性重试、公共政策数据去重、流式读取、匿名会话头。 */
+
+import { getSessionId } from './session.js';
 
 const DEFAULT_TIMEOUT = 12000;
 const AI_TIMEOUT = 30000;
@@ -12,7 +14,6 @@ export class ApiError extends Error {
   }
 }
 
-/* AbortSignal.any 在旧 Safari 缺失，这里给一个等效实现 */
 function linkSignals(signals) {
   const list = signals.filter(Boolean);
   if (list.length === 1) return list[0];
@@ -30,18 +31,25 @@ function withTimeout(signal, ms) {
   if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) return linkSignals([signal, AbortSignal.timeout(ms)]);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms);
-  const outer = linkSignals([signal]);
-  if (outer) outer.addEventListener('abort', () => { clearTimeout(timer); controller.abort(outer.reason); }, { once: true });
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); controller.abort(signal.reason); }, { once: true });
   return controller.signal;
 }
 
 const isAbort = (error) => error?.name === 'AbortError' || error?.name === 'TimeoutError';
 
+/* 匿名会话头：没有可用标识（隐私模式）时不带，服务端按无会话处理 */
+function sessionHeaders(extra) {
+  const sid = getSessionId();
+  const headers = { ...(extra || {}) };
+  if (sid) headers['X-Session-Id'] = sid;
+  return headers;
+}
+
 async function request(url, { method = 'GET', body, signal, timeout = DEFAULT_TIMEOUT } = {}) {
   const response = await fetch(url, {
     method,
     signal: withTimeout(signal, timeout),
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: sessionHeaders(body ? { 'Content-Type': 'application/json' } : undefined),
     body: body ? JSON.stringify(body) : undefined
   });
   if (!response.ok) {
@@ -52,7 +60,6 @@ async function request(url, { method = 'GET', body, signal, timeout = DEFAULT_TI
   return response.json();
 }
 
-/* 只对网络错误或 5xx 重试一次；主动取消不重试 */
 export async function fetchJson(url, options = {}) {
   try {
     return await request(url, options);
@@ -63,7 +70,8 @@ export async function fetchJson(url, options = {}) {
   }
 }
 
-/* 公共政策数据：模块级去重，一个页面生命周期内只取一次；浏览器侧另有 ETag + max-age 缓存 */
+/* ----- 公共数据 ----- */
+
 let policiesPromise = null;
 export function getPolicies(signal) {
   if (!policiesPromise) {
@@ -73,14 +81,103 @@ export function getPolicies(signal) {
   }
   return policiesPromise;
 }
-/* 失败后允许下一次进入详情时重试 */
-export function resetPolicies() { policiesPromise = null; }
+
+let goalsPromise = null;
+export function getGoals(signal) {
+  if (!goalsPromise) {
+    goalsPromise = fetchJson('/api/goals', { signal, timeout: 10000 })
+      .catch((error) => { goalsPromise = null; throw error; });
+  }
+  return goalsPromise;
+}
+
+export function getGuides(signal) {
+  return fetchJson('/api/guides', { signal, timeout: 10000 });
+}
 
 export function matchPolicies(profile, signal) {
   return fetchJson('/api/match', { method: 'POST', body: { profile }, signal, timeout: 12000 });
 }
 
-/* 知乎「相关经验」：只在用户展开时调用；只传政策 ID 与来港目的，不传个人资料 */
+export function computePlan(profile, signal) {
+  return fetchJson('/api/plan', { method: 'POST', body: { profile }, signal, timeout: 12000 });
+}
+
+/* ----- 个人记忆（匿名会话） ----- */
+
+export function getMemory(signal) {
+  return fetchJson('/api/memory', { signal, timeout: 10000 });
+}
+
+export function saveMemory(profile, todos = [], signal) {
+  return fetchJson('/api/memory', { method: 'PUT', body: { profile, todos }, signal, timeout: 15000 });
+}
+
+export function deleteMemory(signal) {
+  return fetchJson('/api/memory', { method: 'DELETE', signal, timeout: 10000 });
+}
+
+/* ----- 待办 ----- */
+
+export function patchTodo(body, signal) {
+  return fetchJson('/api/todos', { method: 'PATCH', body, signal, timeout: 10000 });
+}
+
+export function recomputeTodos(signal) {
+  return fetchJson('/api/todos/recompute', { method: 'POST', body: {}, signal, timeout: 15000 });
+}
+
+/* ----- 提醒 ----- */
+
+export function getReminders(signal) {
+  return fetchJson('/api/reminders', { signal, timeout: 10000 });
+}
+
+export function saveReminder(body, signal) {
+  return fetchJson('/api/reminders', { method: 'PUT', body, signal, timeout: 10000 });
+}
+
+export function deleteReminder(signal) {
+  return fetchJson('/api/reminders', { method: 'DELETE', signal, timeout: 10000 });
+}
+
+/* ----- AI（服务端适配层） ----- */
+
+export function aiStatus(signal) {
+  return fetchJson('/api/ai-status', { signal, timeout: 10000 });
+}
+
+export function parseDescription(description, signal) {
+  return fetchJson('/api/parse', { method: 'POST', body: { description }, signal, timeout: AI_TIMEOUT });
+}
+
+/* 聊天：流式读取纯文本增量 */
+export async function chatStream({ kind = 'general', question, policyId, plan, signal, onDelta }) {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    signal: withTimeout(signal, AI_TIMEOUT),
+    headers: sessionHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ kind, question, policyId, plan })
+  });
+  if (!response.ok) {
+    let data = null;
+    try { data = await response.json(); } catch { /* 非 JSON 错误体 */ }
+    if (data?.available === false) return { available: false, reason: data.reason || 'not_configured' };
+    throw new ApiError(data?.error || '暂时无法回答', response.status, response.status >= 500);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new ApiError('暂时无法回答', 0, true);
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = decoder.decode(value, { stream: true });
+    if (chunk) onDelta(chunk);
+  }
+  return { available: true };
+}
+
+/* 知乎「相关经验」：只传政策 ID 与来港目的，不传个人资料 */
 export function fetchExperiences(policyId, profile, signal) {
   return fetchJson('/api/zhihu/experiences', {
     method: 'POST',

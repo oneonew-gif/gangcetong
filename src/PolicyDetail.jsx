@@ -1,25 +1,44 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, ExternalLink, Sparkles } from 'lucide-react';
 import { statusText, statusIcon, checkText } from './lib/constants.js';
-import { getPolicies, fetchExperiences, matchPolicies } from './lib/api.js';
-import { listModels, describeLlmError } from './lib/cloud.js';
-import { askPolicyStream, askExperienceStream } from './lib/ai.js';
+import { getPolicies, fetchExperiences, getMemory, computePlan, aiStatus, chatStream } from './lib/api.js';
 
-/* 独立详情页：进入页面即检索知乎经验，默认平铺前 3 条；直接刷新落在 /policy-detail/:id 时（
-   结果页状态不在内存里）用恢复的个人资料重跑一次匹配找回该政策 */
+/* 独立详情页：进入页面即检索知乎经验，默认平铺前 3 条；直接刷新落在 /policy-detail/:id 时
+   用服务端个人记忆（匿名会话）找回该政策的规则结果，找不回再按档案重算。 */
 const EXP_PREVIEW_COUNT = 3;
 
-export default function PolicyDetail({ result: resultProp, policyId, profile, onEdit, onSupplement }) {
+export default function PolicyDetail({ result: resultProp, policyId, profile, onSupplement, onEdit, onNavigate }) {
   const [refreshedResult, setRefreshedResult] = useState(null);
+  const [savedProfile, setSavedProfile] = useState(profile);
+  const [savedPlan, setSavedPlan] = useState(null);
   const [refreshing, setRefreshing] = useState(Boolean(policyId) && !resultProp);
   const result = resultProp || refreshedResult;
 
   useEffect(() => {
     if (resultProp || !policyId) return;
     let alive = true;
-    matchPolicies(profile)
-      .then((data) => { if (!alive) return; setRefreshedResult((data.results || []).find((r) => r.id === policyId) || null); setRefreshing(false); })
-      .catch(() => { if (alive) setRefreshing(false); });
+    getMemory()
+      .then((data) => {
+        if (!alive) return;
+        const memory = data.memory;
+        const plan = memory?.plan;
+        const found = plan?.policies?.find((r) => r.id === policyId) || null;
+        setSavedProfile(memory?.profile && Object.keys(memory.profile).length ? memory.profile : profile);
+        setSavedPlan(plan || null);
+        if (found) { setRefreshedResult(found); setRefreshing(false); return; }
+        if (memory?.profile && Object.keys(memory.profile).length) {
+          computePlan(memory.profile)
+            .then((d) => { if (alive) { setRefreshedResult((d.plan?.policies || []).find((r) => r.id === policyId) || null); setRefreshing(false); } })
+            .catch(() => { if (alive) setRefreshing(false); });
+        } else if (alive) setRefreshing(false);
+      })
+      .catch(() => {
+        if (alive) {
+          computePlan(profile)
+            .then((d) => { if (alive) { setRefreshedResult((d.plan?.policies || []).find((r) => r.id === policyId) || null); setRefreshing(false); } })
+            .catch(() => { if (alive) setRefreshing(false); });
+        }
+      });
     return () => { alive = false; };
   }, []);
 
@@ -45,6 +64,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
   const expAskRef = useRef(null);
 
   const EXP_FOLLOWUPS = ['这些经历对我有什么参考价值？', '有哪些情况与我不同？'];
+  const POLICY_FOLLOWUPS = ['我下一步要准备什么资料', '审批时间大概多久'];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -57,9 +77,9 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
 
   useEffect(() => {
     let alive = true;
-    listModels()
-      .then((models) => { if (alive) setAiState(models.some((m) => m.disabled !== true) ? 'ready' : 'empty'); })
-      .catch(() => { if (alive) setAiState('error'); });
+    aiStatus()
+      .then((s) => { if (alive) setAiState(s.available ? 'ready' : 'unavailable'); })
+      .catch(() => { if (alive) setAiState('unavailable'); });
     return () => { alive = false; };
   }, []);
 
@@ -75,7 +95,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     expAbortRef.current = controller;
     setExpState('loading'); setExpError('');
     try {
-      const data = await fetchExperiences(id, profile, controller.signal);
+      const data = await fetchExperiences(id, savedProfile, controller.signal);
       if (controller.signal.aborted) return;
       if (!data.available) {
         if (data.reason === 'not_configured') setExpState('disabled');
@@ -91,7 +111,6 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     }
   };
 
-  /* 政策就绪后自动检索；政策切换时重置展开状态并清理追问上下文 */
   useEffect(() => {
     if (!result?.id) return;
     setExpExpanded(false);
@@ -105,27 +124,28 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     expAskRef.current?.abort();
   }, []);
 
-  /* 流式增量渲染，边收边显示；支持预设问题直接提问 */
+  /* 聊天统一走服务端适配层：kind=policy / experience，流式增量渲染 */
   const ask = async (q) => {
-    if (asking || !result) return;
     const text = typeof q === 'string' ? q : question;
-    if (!text.trim()) { setAskError('先写下你的问题。'); return; }
+    if (asking || !result || !text.trim()) { if (!text.trim()) setAskError('先写下你的问题。'); return; }
     if (typeof q === 'string') setQuestion(q);
     askRef.current?.abort();
     const controller = new AbortController();
     askRef.current = controller;
     setAsking(true); setAskError(''); setAnswer('');
     try {
-      await askPolicyStream({
-        policy,
-        match: result,
+      const out = await chatStream({
+        kind: 'policy',
+        policyId: result.id,
+        plan: savedPlan,
         question: text,
         signal: controller.signal,
         onDelta: (chunk) => setAnswer((prev) => prev + chunk)
       });
+      if (out.available === false) setAskError('聊天暂不可用（未配置 AI 模型）。规则结果不受影响。');
     } catch (error) {
       if (controller.signal.aborted) return;
-      setAskError(error?.message || describeLlmError(error) || '暂时无法回答');
+      setAskError(error?.message || '暂时无法回答');
     } finally {
       if (askRef.current === controller) { askRef.current = null; setAsking(false); }
     }
@@ -140,16 +160,17 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     expAskRef.current = controller;
     setExpAsking(true); setExpAskError(''); setExpAnswer('');
     try {
-      await askExperienceStream({
-        policy,
-        results: expItems,
+      const out = await chatStream({
+        kind: 'experience',
+        policyId: result.id,
         question: text,
         signal: controller.signal,
         onDelta: (chunk) => setExpAnswer((prev) => prev + chunk)
       });
+      if (out.available === false) setExpAskError('聊天暂不可用（未配置 AI 模型）。');
     } catch (error) {
       if (controller.signal.aborted) return;
-      setExpAskError(error?.message || describeLlmError(error) || '暂时无法回答');
+      setExpAskError(error?.message || '暂时无法回答');
     } finally {
       if (expAskRef.current === controller) { expAskRef.current = null; setExpAsking(false); }
     }
@@ -163,13 +184,14 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
       <div className="not-found-state">
         <CircleHelp size={28}/>
         <h2>未找到该政策的结果</h2>
-        <p>{refreshing ? '正在载入匹配结果…' : '它可能不属于当前个人情况的匹配结果，先回到结果页看看。'}</p>
+        <p>{refreshing ? '正在载入匹配结果…' : '它可能不属于当前个人情况的匹配结果，先回到服务页看看。'}</p>
+        {onNavigate && <button className="primary" onClick={() => onNavigate('/service')}>回到服务页</button>}
       </div>
     </main>;
   }
 
   const view = policy ? { ...policy, ...result } : result;
-  const aiHint = aiState === 'ready' ? '' : aiState === 'checking' ? '正在连接 AI…' : aiState === 'empty' ? '当前应用没有可用的 AI 模型。' : 'AI 暂时不可用，请稍后重试。';
+  const aiHint = aiState === 'ready' ? '' : aiState === 'checking' ? '正在连接 AI…' : '聊天暂不可用（未配置 AI 模型）。';
   const visibleItems = expItems.slice(0, EXP_PREVIEW_COUNT);
   const extraItems = expItems.slice(EXP_PREVIEW_COUNT);
 
@@ -179,7 +201,6 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     {(item.author || item.date) && <span className="exp-meta">{[item.author, item.date].filter(Boolean).join(' · ')}</span>}
   </a>;
 
-  /* 相关经验正文：进页即平铺卡片，提问入口统一收敛到底部「你想了解什么」板块 */
   const expBody = <>
     {(expState === 'loading' || expState === 'disabled' || expState === 'empty') && <p className="exp-hint">{expState === 'loading' ? '正在搜索相关经验…' : '暂无相关经验'}</p>}
     {expState === 'error' && <><p className="inline-error" role="alert">{expError}</p><button className="exp-retry" onClick={() => loadExperiences(result.id)}>重试</button></>}
@@ -204,10 +225,11 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     <section className="detail-section">
       <div className="section-heading"><h3>条件逐项对照</h3><button onClick={onEdit}>修改资料 <ChevronRight size={16}/></button></div>
       <div className="check-list">{result.checks.map((check, i) => <div className="check-row" key={`${check.label}-${i}`}><span className={`check-symbol ${check.status}`}>{check.status === 'met' ? '✓' : check.status === 'unmet' ? '×' : '?'}</span><div><strong>{check.label}</strong><small>{check.detail}</small></div><span className={`check-state ${check.status}`}>{checkText[check.status]}</span></div>)}</div>
+      <p className="source-section">政策来源：<a href={view.source} target="_blank" rel="noopener noreferrer">入境事务处官方页面</a><span> · 核对日期 {result.verifiedOn}</span></p>
     </section>
 
     <section className="detail-section exp-section">
-      <div className="section-heading"><h3>相关经验</h3></div>
+      <div className="section-heading"><h3>相关经验（知乎）</h3></div>
       {expBody}
     </section>
     </div>
@@ -216,7 +238,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
       <div className="ai-heading"><Sparkles size={19}/><h3>你想了解什么</h3></div>
       {aiState === 'ready' ? <>
         <div className="ai-chip-group"><span>关于经验</span><div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking || asking}>{q}</button>)}</div></div>
-        <div className="ai-chip-group"><span>关于政策</span><div className="exp-chips"><button onClick={() => ask('我下一步要准备什么资料？')} disabled={asking || expAsking}>我下一步要准备什么资料</button><button onClick={() => ask('审批时间大概多久？')} disabled={asking || expAsking}>审批时间大概多久</button></div></div>
+        <div className="ai-chip-group"><span>关于政策</span><div className="exp-chips">{POLICY_FOLLOWUPS.map(q => <button key={q} onClick={() => ask(q)} disabled={asking || expAsking}>{q}</button>)}</div></div>
         <div className="ask-row ai-ask-row"><textarea value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} aria-label="向 AI 提问" placeholder="写下你想了解的问题…"/><button onClick={() => ask()} disabled={asking || expAsking || !policy}>{asking ? '回答中' : '提问'}</button></div>
         {expAsking && <div className="ai-busy" aria-live="polite">正在结合相关经验回答…</div>}
         {expAskError && <p className="inline-error" role="alert">{expAskError}</p>}
