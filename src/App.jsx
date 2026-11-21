@@ -254,8 +254,6 @@ export default function App() {
   const [confirmed,setConfirmed]=useState(quiz0.confirmed);
   const [matchedKey,setMatchedKey]=useState(quiz0.matchedKey);
   const [lockMsg,setLockMsg]=useState('');
-  const [describe,setDescribe]=useState('');
-  const [parseState,setParseState]=useState({loading:false,error:''});
   const [brought,setBrought]=useState(null);
   const [goalsData,setGoalsData]=useState(null);
   const [mapError,setMapError]=useState(false);
@@ -381,35 +379,33 @@ export default function App() {
     setLocateField({step,key});openLevelModal(2);navigate('/quiz');
   };
 
-  /* 「帮我整理」：服务端 AI 提取 → 合并 → 落到第一关或直接进第三关 */
-  const parse=async()=>{
-    if(parseState.loading)return;
-    if(!describe.trim()){setParseState({loading:false,error:'先写下你的情况。'});return}
+  /* 「帮我整理」（bot 入口）：服务端 AI 提取 → 合并 → 弹出对应关卡让用户确认 */
+  const runDescribe=async(text)=>{
+    if(!text||!text.trim())return{ok:false,msg:'先写下你的情况，我才能帮你整理。'};
     parseRef.current?.abort();
     const controller=new AbortController();
     parseRef.current=controller;
-    setParseState({loading:true,error:''});
     try{
       const {parseDescription}=await import('./lib/api.js');
-      const data=await parseDescription(describe,controller.signal);
-      if(controller.signal.aborted)return;
-      if(data.available===false){
-        setParseState({loading:false,error:'整理功能当前不可用（未配置 AI 模型），请直接填写问卷。'});
-        return;
-      }
+      const data=await parseDescription(text.trim(),controller.signal);
+      if(controller.signal.aborted)return{ok:false,msg:'整理已取消。'};
+      if(data.available===false)return{ok:false,msg:'整理功能当前不可用（未配置 AI 模型），请直接在问卷里填写。'};
       const extracted=data.extracted||{};
       const keys=Object.keys(extracted);
       const merged={...profile,...extracted};
       if(extracted.intent&&!merged.goals.length)merged.goals=intentToGoals(extracted.intent);
       setBrought(keys.length?{keys,items:broughtItems(keys,merged),ok:true}:null);
       setProfile(p=>({...p,...merged}));
-      setParseState({loading:false,error:''});
       const newSteps=buildSteps(merged);
       const allDone=merged.goals.length>0&&newSteps.every(s=>stepDone(s,merged));
-      if(allDone){openLevelModal(3);}else{openLevelModal(merged.goals.length?2:1);}
+      const target=allDone?3:(merged.goals.length?2:1);
+      openLevelModal(target);
+      const items=broughtItems(keys,merged);
+      const summary=items.length?`✓ 已根据你的描述带入 ${items.length} 项：${items.map(([n,v])=>`${n} · ${v}`).join('、')}。`:'✓ 已按你的描述更新问卷。';
+      return{ok:true,msg:`${summary}已帮你打开第 ${target} 关弹窗，请核对确认（我不会替你确认）。`};
     }catch(e){
-      if(controller.signal.aborted)return;
-      setParseState({loading:false,error:e?.message==='未能可靠提取资料，请手动填写'?e.message:'提取失败，请直接填写问卷。'});
+      if(controller.signal.aborted)return{ok:false,msg:'整理已取消。'};
+      return{ok:false,msg:(e?.message==='未能可靠提取资料，请手动填写'?e.message:'提取失败，请换个说法再试，或直接填写问卷。')};
     }finally{
       if(parseRef.current===controller)parseRef.current=null;
     }
@@ -461,11 +457,10 @@ export default function App() {
                 mapError={mapError}
                 onRetryMap={()=>{setMapError(false);}}
               />
-              <section className="describe-section describe-quiz">
-                <div><Sparkles size={18}/><span>也可以用自己的话描述情况（帮我整理）</span></div>
-                <div className="describe-row"><input aria-label="描述你的情况" value={describe} onChange={e=>setDescribe(e.target.value)} placeholder="例如：我在香港读硕士，今年毕业，还没有拿到工作邀请"/><button onClick={parse} disabled={parseState.loading}>{parseState.loading?'整理中':'帮我整理'}</button></div>
-                {parseState.error&&<p className="inline-error" role="alert">{parseState.error}</p>}
-              </section>
+              <div className="bot-hint-line">
+                <Sparkles size={16} aria-hidden="true"/>
+                <p>懒得多填？点右下角 <b>AI 助手</b>，选「帮我整理」说一句「我在香港读硕士，今年毕业」——它会<b>帮你整理并填好问卷</b>，你确认即可。</p>
+              </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
                 {level>1&&<button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>}
@@ -483,6 +478,10 @@ export default function App() {
                 {s==='talent'&&<>{YesNoSlot('你的学士学位由高才通合资格大学颁授吗？','eligibleUniversity',update,profile,h)}{YesNoSlot('你的学士学位在近五年颁授吗？','recentBachelor',update,profile,h)}{YesNoSlot('你是香港全日制经本地评审学士课程的非本地毕业生吗？','hkBachelor',update,profile,h)}<Choice label="申请前一年的全年收入是否达到250万港元或等值外币？" df="income" value={profile.income} onChange={v=>update('income',v)} options={Object.entries(labels.income)} highlight={h('income')}/></>}
                 {s==='permit'&&<><p className="section-note accent-note">你选择了「办理港澳通行证及签注」目标。该证件仅适用于内地中国居民；非内地居民凭旅行证件入境，无需办理。先核对证件情况，下一步要办的事会自动排进「我的计划」。</p>{profile.residency===''&&<p className="section-note">先在上面确认居民身份，这里按「内地居民」口径先作答。</p>}{profile.residency!=='nonmainland'&&<><Choice label="《往来港澳通行证》及签注，你的情况是？" df="permitHeld" value={profile.permitHeld} onChange={v=>{update('permitHeld',v);if(v!=='yes')update('permitEndorsement','');}} options={PERMIT_OPTIONS} highlight={h('permitHeld')}/>{profile.permitHeld==='yes'&&YesNoSlot('赴港签注当前有效吗？','permitEndorsement',update,profile,h,'签注有效指仍在有效期内且剩余次数足够本次使用。')}{profile.permitHeld==='no'&&<p className="section-note">可在「我的计划」中领取「申领往来港澳通行证」待办；办理规则以国家移民管理局官方要求为准。</p>}{profile.permitHeld==='na'&&<p className="section-note">已标记为不适用：凭有效旅行证件来港即可，后续不再提示证件核对。</p>}</>}</>}
               </section>)}
+              <div className="bot-hint-line">
+                <Sparkles size={16} aria-hidden="true"/>
+                <p>填不动或拿不准？随时问右下角 <b>AI 助手</b>——它能<b>解释问题、帮你整理情况并填好答案</b>。</p>
+              </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
                 <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
@@ -502,6 +501,10 @@ export default function App() {
               {error&&<div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法获取结果</h2><p>{error}</p><button className="primary" onClick={runMatch}>重试 <RotateCcw size={17}/></button></div>}
               {!loading&&!error&&results.length>0&&<div className="l3-results"><ResultList results={results} onDetail={(r)=>navigate('/policy-detail/'+encodeURIComponent(r.id))}/></div>}
               {!loading&&!error&&results.length===0&&<p className="exp-hint">还没有可展示的结果；点击「重新核对」获取。</p>}
+              <div className="bot-hint-line">
+                <Sparkles size={16} aria-hidden="true"/>
+                <p>结果看不懂？问右下角 <b>AI 助手</b>：「这个结果是什么意思、下一步做什么」。</p>
+              </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
                 <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
@@ -525,7 +528,7 @@ export default function App() {
     {view==='detail'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开详情…</p></main>}><PolicyDetail policyId={route.id} profile={profile} onSupplement={()=>editField('work','jobOffer')} onEdit={()=>openQuiz(3)} onNavigate={navigate}/></Suspense></ChunkBoundary>}
 
     {/* 全局浮动 AI 问答：默认收起，跨页面保留对话 */}
-    <FloatingChat view={view} open={chatOpen} setOpen={setChatOpen}/>
+    <FloatingChat view={view} open={chatOpen} setOpen={setChatOpen} onDescribe={runDescribe}/>
   </>;
 }
 
@@ -580,7 +583,7 @@ function clampBotPos(x, y, vw, vh, wrapW) {
   return { x: Math.min(Math.max(x, m), Math.max(m, vw - wrapW - m)), y: Math.min(Math.max(y, m), Math.max(m, vh - FAB_SIZE - m)) };
 }
 
-function FloatingChat({ view, open, setOpen }) {
+function FloatingChat({ view, open, setOpen, onDescribe }) {
   const [aiOk,setAiOk]=useState('checking');
   /* 对话持久化（sessionStorage）：切换页面、刷新后都保留 */
   const [messages,setMessages]=useState(()=>{
@@ -593,6 +596,8 @@ function FloatingChat({ view, open, setOpen }) {
   const [chatInput,setChatInput]=useState('');
   const [chatBusy,setChatBusy]=useState(false);
   const [chatError,setChatError]=useState('');
+  /* 「帮我整理」模式：一句话描述 → AI 提取 → 填好问卷并弹出对应关卡让用户确认 */
+  const [describeMode,setDescribeMode]=useState(false);
   const [botPos,setBotPos]=useState(loadBotPos);
   const [viewport,setViewport]=useState(()=>({w:window.innerWidth,h:window.innerHeight}));
   const [dragging,setDragging]=useState(false);
@@ -655,6 +660,24 @@ function FloatingChat({ view, open, setOpen }) {
       if(abortRef.current===controller){abortRef.current=null;setChatBusy(false);}
     }
   };
+  /* 「帮我整理」发送：不走问答流，直接调用资料提取并回填问卷 */
+  const sendDescribe=async()=>{
+    const text=chatInput;
+    if(!text.trim()||chatBusy)return;
+    setChatInput('');setChatError('');
+    setMessages(m=>[...m,{role:'user',text},{role:'ai',text:''}]);
+    setChatBusy(true);
+    try{
+      const r=await onDescribe(text);
+      setMessages(m=>{const c=[...m];c[c.length-1]={role:'ai',text:r?.msg||'整理完成。'};return c;});
+      if(r?.ok)setDescribeMode(false);
+    }catch(e){
+      setMessages(m=>{const c=[...m];c[c.length-1]={role:'ai',text:'整理失败，请重试，或直接在问卷里填写。'};return c;});
+    }finally{
+      setChatBusy(false);
+    }
+  };
+  const onSend=()=>describeMode?sendDescribe():ask();
 
   /* ----- 可拖动 bot：区分拖动与点击，位置持久化并限制在可视区域内 ----- */
   const defPos=defaultBotPos(viewport.w,viewport.h,wrapW);
@@ -713,9 +736,14 @@ function FloatingChat({ view, open, setOpen }) {
       {aiOk!=='unavailable'&&<div className="home-chat-samples">
         {HOME_SAMPLES.map(q=><button key={q} disabled={chatBusy} onClick={()=>ask(q)}>{q}<ArrowRight size={14} aria-hidden="true"/></button>)}
       </div>}
+      <div className="chat-quick-row">
+        <button className={describeMode?'on':''} onClick={()=>{setDescribeMode(d=>!d);setChatInput('');setChatError('');}}>
+          <Sparkles size={14} aria-hidden="true"/>{describeMode?'退出整理模式':'✨ 帮我整理：一句话描述，我帮你填问卷'}
+        </button>
+      </div>
       <div className="home-chat-input">
-        <input value={chatInput} onChange={e=>setChatInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();ask();}}} aria-label="输入你的问题" placeholder={aiOk==='unavailable'?'当前不可用':aiOk==='checking'?'正在连接 AI…':'输入你的问题…'} disabled={aiOk!=='ready'||chatBusy}/>
-        <button aria-label="发送" onClick={()=>ask()} disabled={aiOk!=='ready'||chatBusy||!chatInput.trim()}>{chatBusy?'…':'➤'}</button>
+        <input value={chatInput} onChange={e=>setChatInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onSend();}}} aria-label={describeMode?'描述你的情况':'输入你的问题'} placeholder={describeMode?'用一句话描述你的情况，如：我在香港读硕士，今年毕业':aiOk==='unavailable'?'当前不可用':aiOk==='checking'?'正在连接 AI…':'输入你的问题…'} disabled={(!describeMode&&aiOk!=='ready')||chatBusy}/>
+        <button aria-label="发送" onClick={onSend} disabled={(!describeMode&&aiOk!=='ready')||chatBusy||!chatInput.trim()}>{chatBusy?'…':'➤'}</button>
       </div>
       <p className="home-chat-foot">回答供初步参考 · 政策以官方为准<br/><span className="foot-confirm">{CONFIRM_NOTE}</span></p>
       {chatError&&<p className="inline-error home-chat-error" role="alert">{chatError}</p>}

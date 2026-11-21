@@ -13,11 +13,10 @@ function loadAdded() {
   try { const a = JSON.parse(sessionStorage.getItem(ADDED_KEY)); return Array.isArray(a) ? a : []; } catch { return []; }
 }
 
-/* 目标级建议：以「现在可以做什么」为中心 */
-function goalAdvice(g, pendingTodos) {
+/* 目标级建议：只写核对结论；任务与进度唯一归「我的计划」，本页不引用待办标题 */
+function goalAdvice(g) {
   if (g.status === 'ready') {
-    const todo = pendingTodos.find(t => t.goal === g.goalId);
-    return { tone: 'ready', text: todo ? `现在可以推进：${todo.title}` : `现在可以推进：${g.route}` };
+    return { tone: 'ready', text: '核对通过；具体依据见下方「政策路径」，要做的任务集中在「我的计划」。' };
   }
   if (g.status === 'prerequisite') {
     const gate = (g.checks || []).find(c => c.status === 'unmet');
@@ -25,13 +24,13 @@ function goalAdvice(g, pendingTodos) {
   }
   if (g.status === 'needs_info') {
     const uk = (g.checks || []).find(c => c.status === 'unknown');
-    return { tone: 'needs_info', text: `需要补充信息：${uk?.label || '回问卷补充相关答案'}` };
+    return { tone: 'needs_info', text: `还有信息未填全：${uk?.label || '回问卷补充相关答案'}；补全后结果会自动重算。` };
   }
-  return { tone: 'ineligible', text: '当前路径不适用；可查看其他经核实的路径或调整资料。' };
+  return { tone: 'ineligible', text: '该路径与你当前情况不适用；可查看其他经核实的路径或调整资料。' };
 }
 
 /* 单条路径卡片：状态、判断依据、缺少的信息、官方来源、加入我的计划 */
-function PathCard({ result, onDetail, added, onAdd, adding, index }) {
+function PathCard({ result, onDetail, added, onAdd, adding, index, onPlan }) {
   const [open, setOpen] = useState(false);
   const checks = result.checks || [];
   const unknown = checks.filter(c => c.status === 'unknown');
@@ -64,7 +63,7 @@ function PathCard({ result, onDetail, added, onAdd, adding, index }) {
     <div className="path-actions">
       <button className="ghost" onClick={() => onDetail(result)}>查看详情与材料清单 <ArrowRight size={15}/></button>
       {added
-        ? <span className="added-note"><Check size={15}/> 已加入我的计划</span>
+        ? <span className="added-note"><Check size={15}/> 已在计划<button className="added-link" onClick={onPlan}>去计划页查看任务 ›</button></span>
         : <button className="primary sm" onClick={() => onAdd(result.id)} disabled={adding}>{adding ? '加入中…' : '加入我的计划'}</button>}
     </div>
   </div>;
@@ -142,7 +141,7 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       <div>
         <span className="small-kicker">匹配结果</span>
         <h1>与你目标相关的路径，在这里。</h1>
-        <p className="service-sub">资料保存于服务端（匿名会话 {memory.savedAt ? `· 更新于 ${hkTime(memory.savedAt)}` : ''}）。修改个人情况后，结果会同步重算。</p>
+        <p className="service-sub">这一页只负责「核对结论与官方依据」；要做的任务、进度与时间线全部集中在「我的计划」。资料保存于服务端（匿名会话 {memory.savedAt ? `· 更新于 ${hkTime(memory.savedAt)}` : ''}），修改个人情况后结果会同步重算。</p>
       </div>
     </div>
 
@@ -176,7 +175,7 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       <h2>当前核对状态</h2>
       <div className="advice-list">
         {goalResults.map(g => {
-          const advice = goalAdvice(g, pendingTodos);
+          const advice = goalAdvice(g);
           return <div key={g.goalId} className={`advice-card tone-${advice.tone}`}>
             <span className={`status ${g.status}`}><i aria-hidden="true">{statusIcon[g.status]}</i>{statusText[g.status]}</span>
             <strong>{GOAL_NAME[g.goalId] || g.goalId}</strong>
@@ -192,6 +191,7 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
       {policies.length ? <div className="path-list">
         {policies.map((r, i) => <PathCard key={r.id} result={r} index={i}
           onDetail={(x) => onNavigate('/policy-detail/' + encodeURIComponent(x.id))}
+          onPlan={() => onNavigate('/plan')}
           added={addedIds.includes(r.id)} onAdd={addToPlan} adding={addingId === r.id}/>)}
       </div> : <p className="exp-hint">当前目标不涉及具体政策核对；可查看「来港生活」指南。</p>}
       {/* 统一入口：匹配生成的待办（含办证目标等无政策卡的目标）一键写入计划清单 */}
