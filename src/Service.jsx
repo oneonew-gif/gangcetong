@@ -194,6 +194,10 @@ export default function ServicePage({ profile, onEditProfile, onGoQuiz, onNaviga
           onDetail={(x) => onNavigate('/policy-detail/' + encodeURIComponent(x.id))}
           added={addedIds.includes(r.id)} onAdd={addToPlan} adding={addingId === r.id}/>)}
       </div> : <p className="exp-hint">当前目标不涉及具体政策核对；可查看「来港生活」指南。</p>}
+      {/* 统一入口：匹配生成的待办（含办证目标等无政策卡的目标）一键写入计划清单 */}
+      {pendingTodos.length > 0 && <div className="plan-add-row">
+        <button className="primary" onClick={addToPlan} disabled={addingId === '__all__'}>{addingId === '__all__' ? '加入中…' : `把匹配生成的 ${pendingTodos.length} 项待办加入我的计划`}</button>
+      </div>}
       {addMsg && <p className="exp-hint" role="status">{addMsg}</p>}
     </section>
 

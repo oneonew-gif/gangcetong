@@ -126,6 +126,26 @@ function evaluateTtps(p) {
   ]);
 }
 
+/* 「办理港澳通行证及签注」目标评估（内地证件，无对应香港政策条目，只出目标级结果） */
+export function evaluatePermitGoal(p) {
+  if (p.residency === 'nonmainland') {
+    const checks = [item('属于内地中国居民', 'unmet', '非内地居民凭旅行证件入境，无需办理通行证；请改选其他目标')];
+    return { checks, status: 'ineligible', route: '不适用 · 非内地居民', reason: '这一目标仅适用于内地中国居民；你可改选来港读书、留港或工作目标。' };
+  }
+  const checks = [
+    item('属于内地中国居民', oneOf(p.residency, ['mainland']), '确认居民身份后再核对证件安排'),
+    item('已有往来港澳通行证', yes(p.permitHeld), '未持有 → 先在线预约并到窗口申领', true),
+    item('赴港签注在有效期内且次数足够', p.permitHeld === 'yes' ? yes(p.permitEndorsement) : 'unknown', '签注须覆盖本次行程', true)
+  ];
+  const reasons = {
+    prerequisite: '先完成前置事项：' + (gateTask(checks)?.label || '证件尚未办妥') + '，要办的事已排进「我的计划」。',
+    needs_info: '还需确认「' + (unknownTask(checks)?.label || '证件情况') + '」。',
+    ineligible: '你填写的「' + (unmetTask(checks)?.label || '证件情况') + '」暂不符合办理条件。',
+    ready: '证件与签注均有效，出行前留意有效期与剩余次数即可。'
+  };
+  return { checks, status: overall(checks), route: '往来港澳通行证及签注', reason: reasons[overall(checks)] };
+}
+
 /* ---------- 政策级结果（详情页用；沿用政策库条目与来源） ---------- */
 
 const policyEvaluators = { study: evaluateStudy, iang: evaluateIang, gep: (p) => evaluateEmployment(p, false), asmtp: (p) => evaluateEmployment(p, true), ttps: evaluateTtps };
@@ -190,7 +210,12 @@ export function computePlan(profile) {
       policyResults.push({ ...policyResult('ttps', p), rank: policyResults.length });
     }
   }
-  /* 港澳通行证与来港旅游不再作为目标：问卷分支与结果入口已移除（通行证改为证件核对入口） */
+  /* 「办理港澳通行证及签注」目标：目标级结果（内地证件，无香港政策条目） */
+  if (has('permit')) {
+    const r = evaluatePermitGoal(p);
+    goalResults.push({ goalId: 'permit', ...r });
+  }
+  /* 港澳通行证与来港旅游不再有独立问卷分支（旅游已移除；通行证改为第一目标选项） */
 
   goalResults.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
   policyResults.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.rank - b.rank);
@@ -210,6 +235,7 @@ export function deriveTodos(p) {
   const out = [];
   const goals = Array.isArray(p.goals) ? p.goals : [];
   for (const goalId of goals) {
+    if (goalId === 'permit') continue; /* 证件待办由下方统一分支生成，避免重复 */
     const templates = todoTemplates[goalId] || [];
     for (const t of templates) {
       let show = false;
@@ -217,8 +243,8 @@ export function deriveTodos(p) {
       if (show) out.push({ id: t.id, goal: goalId, order: t.order, title: t.title, detail: t.detail, done: false, doneAt: null });
     }
   }
-  /* 通行证不再是独立目标：内地居民选定任一目标后，按问卷 permitHeld 答案生成证件待办（'na'＝不适用） */
-  if (goals.length && p.residency === 'mainland' && p.permitHeld !== 'na') {
+  /* 证件待办：「办理港澳通行证及签注」为目标，或内地居民任选目标后按问卷 permitHeld 答案生成（'na'＝不适用） */
+  if (goals.length && (goals.includes('permit') || p.residency === 'mainland') && p.permitHeld !== 'na') {
     for (const t of todoTemplates.permit || []) {
       let show = false;
       try { show = t.when(p); } catch { show = false; }

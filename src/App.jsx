@@ -250,6 +250,7 @@ export default function App() {
   const [profile,setProfile]=useState(restoreProfile);
   const quiz0=restoreQuiz();
   const [level,setLevel]=useState(quiz0.level);
+  const [openLevel,setOpenLevel]=useState(null); /* 弹窗中显示的关卡；null＝只显示路线图，任何一关内容都不预先出现 */
   const [confirmed,setConfirmed]=useState(quiz0.confirmed);
   const [matchedKey,setMatchedKey]=useState(quiz0.matchedKey);
   const [lockMsg,setLockMsg]=useState('');
@@ -289,10 +290,19 @@ export default function App() {
   useEffect(()=>{const onPop=()=>setRoute(parseRoute());window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
   useEffect(()=>()=>{parseRef.current?.abort();},[]);
   useEffect(()=>{if(goalsData===null&&!mapError){getGoals().then(d=>setGoalsData(d)).catch(()=>setMapError(true));}},[goalsData,mapError]);
-  /* 修改目标/资料导致关卡回退时，把视图收敛到已解锁范围 */
-  useEffect(()=>{if(level>unlocked)setLevel(unlocked);},[unlocked]);
-  /* /summary 旧链接 → 直接进入第三关（若已解锁） */
-  useEffect(()=>{if(route.jump===3&&unlocked>=3)setLevel(3);},[route.jump,unlocked]);
+  /* 修改目标/资料导致关卡回退时，把视图收敛到已解锁范围；弹窗若指向未解锁关卡则关闭 */
+  useEffect(()=>{if(level>unlocked)setLevel(unlocked);setOpenLevel(o=>o&&o>unlocked?null:o);},[unlocked]);
+  /* /summary 旧链接 → 直接进入第三关弹窗（若已解锁） */
+  useEffect(()=>{if(route.jump===3&&unlocked>=3){setLevel(3);setOpenLevel(3);}},[route.jump,unlocked]);
+  /* 弹窗打开时：锁定页面滚动 + Escape 关闭 */
+  useEffect(()=>{
+    if(view!=='quiz'||!openLevel)return;
+    const onKey=e=>{if(e.key==='Escape')setOpenLevel(null);};
+    document.addEventListener('keydown',onKey);
+    const prev=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    return()=>{document.removeEventListener('keydown',onKey);document.body.style.overflow=prev;};
+  },[view,openLevel]);
   /* 从匹配结果页「补充资料」定位到问卷字段 */
   useEffect(()=>{
     if(!locateField||view!=='quiz')return;
@@ -314,19 +324,22 @@ export default function App() {
     return {...p,goals};
   });setFieldError('');};
   const goHome=()=>navigate('/');
-  const openQuiz=(targetLevel=1)=>{setLockMsg('');setLevel(Math.max(1,Math.min(targetLevel,unlocked)));navigate('/quiz');};
-  const back=()=>{setFieldError('');if(view==='detail'){window.history.back();return}if(view==='quiz'){if(level>1)setLevel(level-1);else navigate('/');}else window.history.back();};
+  const openQuiz=(targetLevel=1)=>{setLockMsg('');setLevel(Math.max(1,Math.min(targetLevel,unlocked)));setOpenLevel(null);navigate('/quiz');}; /* 落地只显示路线图 */
+  const openLevelModal=(n)=>{setFieldError('');setLockMsg('');setLevel(n);setOpenLevel(n);};
+  const closeLevelModal=()=>setOpenLevel(null);
+  const prevLevel=()=>openLevelModal(Math.max(1,(openLevel||level)-1));
+  const back=()=>{setFieldError('');if(view==='detail'){window.history.back();return}if(view==='quiz'){if(openLevel){closeLevelModal();return}navigate('/');}else window.history.back();};
 
-  /* 关卡点击：已解锁可跳转（保留答案），未解锁给出指引 */
+  /* 关卡点击：已解锁 → 弹出该关弹窗（保留答案）；未解锁给出指引 */
   const selectLevel=(n)=>{
-    if(n<=unlocked){setFieldError('');setLockMsg('');setLevel(n);return}
-    const need=unlocked<3?LEVEL_NAMES[unlocked]:''; 
+    if(n<=unlocked){openLevelModal(n);return}
+    const need=unlocked<3?LEVEL_NAMES[unlocked]:'';
     setLockMsg(n===2&&unlocked===1?'先完成第 1 关：选择至少一个目标，才能填写个人情况。':unlocked===2?'先完成第 2 关：把个人情况填写完整，才能核对匹配结果。':`需要先完成「${need}」。`);
   };
 
   const finishLevel1=()=>{
     if(!l1Done){setFieldError('请先选择至少一个目标。');return}
-    setFieldError('');setLockMsg('');setLevel(2);
+    openLevelModal(2); /* 完成第一关 → 直接弹出第二关 */
   };
   const finishLevel2=()=>{
     for(const s of l2Steps){
@@ -334,7 +347,7 @@ export default function App() {
       if(v){setFieldError(v);const el=document.querySelector(`[data-step="${s}"]`);el?.scrollIntoView({behavior:reduceMotion?'auto':'smooth',block:'start'});return}
       if(!stepDone(s,profile)){setFieldError(`「${stepTitle[s]}」还有未回答的问题，完成后即可进入下一步。`);const el=document.querySelector(`[data-step="${s}"]`);el?.scrollIntoView({behavior:reduceMotion?'auto':'smooth',block:'start'});return}
     }
-    setFieldError('');setLockMsg('');setLevel(3);
+    openLevelModal(3);
   };
 
   /* 核对匹配结果：保存资料（服务端合并保留手编任务）→ 取政策核对结果 */
@@ -360,12 +373,12 @@ export default function App() {
       if(matchRef.current===controller){matchRef.current=null;setLoading(false);}
     }
   },[loading,profile]);
-  useEffect(()=>{if(view==='quiz'&&level===3&&!results.length&&!loading&&!error)runMatch();},[view,level]); /* 进入第三关自动核对 */
+  useEffect(()=>{if(view==='quiz'&&openLevel===3&&!results.length&&!loading&&!error)runMatch();},[view,openLevel]); /* 打开第三关弹窗自动核对 */
 
   const confirmReview=()=>{ if(loading||error||!results.length)return; setConfirmed(true); };
-  const editField=(step,key)=>{ /* 从第三关/匹配结果页定位修改 */
-    if(step==='goals'){setLevel(1);navigate('/quiz');return}
-    setLocateField({step,key});setLevel(2);navigate('/quiz');
+  const editField=(step,key)=>{ /* 从第三关/匹配结果页定位修改：弹出对应关卡弹窗 */
+    if(step==='goals'){openLevelModal(1);navigate('/quiz');return}
+    setLocateField({step,key});openLevelModal(2);navigate('/quiz');
   };
 
   /* 「帮我整理」：服务端 AI 提取 → 合并 → 落到第一关或直接进第三关 */
@@ -393,7 +406,7 @@ export default function App() {
       setParseState({loading:false,error:''});
       const newSteps=buildSteps(merged);
       const allDone=merged.goals.length>0&&newSteps.every(s=>stepDone(s,merged));
-      if(allDone){setLevel(3);}else{setLevel(merged.goals.length?2:1);}
+      if(allDone){openLevelModal(3);}else{openLevelModal(merged.goals.length?2:1);}
     }catch(e){
       if(controller.signal.aborted)return;
       setParseState({loading:false,error:e?.message==='未能可靠提取资料，请手动填写'?e.message:'提取失败，请直接填写问卷。'});
@@ -422,13 +435,24 @@ export default function App() {
       </section>
     </main>}
 
-    {view==='quiz'&&<main className="flow-layout quiz-spiral">
+    {view==='quiz'&&<main className="quiz-spiral">
       <section className="spiral-area"><div className="spiral-inner">
         <h1 className="spiral-title">三步通关</h1>
+        <p className="spiral-sub">点击任意关卡节点，在弹窗中完成这一关的问题；已完成的关卡随时可以回来修改。</p>
         <SpiralMap progress={progress} unlocked={unlocked} current={level} lockedMsg={lockMsg} onSelect={selectLevel} reduceMotion={reduceMotion}/>
-        <div className={`spiral-panel ${level===1?'lv1':level===2?'lv2':'lv3'}`} key={level}>
-          <div className="spiral-panel-body">
-            <h2 className="panel-title">{level===1?'第 1 关 · 选择目标':level===2?'第 2 关 · 填写个人情况':'第 3 关 · 核对匹配结果'}</h2>
+        {openLevel!=null&&<div className="level-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)closeLevelModal();}}>
+          <div className={`level-modal ${level===1?'lv1':level===2?'lv2':'lv3'}`} key={level} role="dialog" aria-modal="true" aria-label={`第 ${level} 关 · ${LEVEL_NAMES[level]}`}>
+            <div className="level-modal-head">
+              <div className="lm-head-left">
+                <p className="lm-eyebrow">STEP {level} / 3 · 第 {level} 关</p>
+                <h2 className="lm-title">{LEVEL_NAMES[level]}</h2>
+              </div>
+              <div className="lm-head-right">
+                <div className="lm-steps" aria-hidden="true">{[1,2,3].map(n=><span key={n} className={n<level?'lm-done':n===level?'lm-cur':''}>{n<level?'✓':n}</span>)}</div>
+                <button className="lm-close" aria-label="关闭弹窗，回到路线图" onClick={closeLevelModal}>✕</button>
+              </div>
+            </div>
+            <div className="level-modal-body">
             {level===1&&<>
               <GoalPicker
                 selected={profile.goals}
@@ -444,7 +468,7 @@ export default function App() {
               </section>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
-                {level>1&&<button className="text-button" onClick={back}><ArrowLeft size={17}/> 上一关</button>}
+                {level>1&&<button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>}
                 <button className="primary" onClick={finishLevel1}>{l1Done?'完成第 1 关，去填写个人情况':'选择目标后继续'} <ArrowRight size={18}/></button>
               </div>
             </>}
@@ -457,11 +481,11 @@ export default function App() {
                 {s==='graduate'&&<>{YesNoSlot('你曾持学生签证在香港修读课程吗？','nonLocalStudent',update,profile,h)}{profile.nonLocalStudent==='no'&&<p className="section-note accent-note">IANG 面向曾在港就读的非本地毕业生。可以先叠加「来港读书」目标，学业完成后自动衔接这一步。</p>}{profile.nonLocalStudent==='yes'&&<>{YesNoSlot('课程是否由香港认可院校开办，且全日制、经本地评审？','hkAccredited',update,profile,h)}{YesNoSlot('课程修业期是否不少于一个学年？','courseYear',update,profile,h)}<DatePicker label="毕业证书上的毕业日期" df="graduationDate" value={profile.graduationDate} onChange={v=>update('graduationDate',v)} help="点击日历选择日期，格式 YYYY-MM-DD；未毕业可以留空。" highlight={h('graduationDate')}/></>}</>}
                 {s==='work'&&<>{YesNoSlot('已有香港雇主的聘用通知吗？','jobOffer',update,profile,h)}{profile.jobOffer==='no'&&<p className="section-note accent-note">还没有聘用是常见情况：可以继续推进求职，或在下一步选择核对高才通资格（申请时不要求先有香港聘用）。</p>}{profile.jobOffer==='no'&&(YesNoSlot('要不要顺便核对高才通 A／B／C 类资格？','exploreTalent',update,profile,h,null,Object.entries({yes:'要',no:'先不用'})))}{profile.jobOffer==='yes'&&<>{YesNoSlot('职位与你的学历或工作经验相关吗？','jobRelevant',update,profile,h)}{(profile.goals.includes('stay')||profile.nonLocalStudent==='yes')&&YesNoSlot('这份工作通常由学位持有人担任吗？','jobDegreeLevel',update,profile,h)}{YesNoSlot('薪酬福利达到香港同类职位市场水平吗？','marketSalary',update,profile,h)}{YesNoSlot('雇主能说明该职位不易由本地人担任吗？','localTalentGap',update,profile,h)}</>}<Input label="近五年累积工作经验" df="experienceYears" value={profile.experienceYears} type="number" min="0" max="50" placeholder="不确定可留空" onChange={v=>update('experienceYears',v)} suffix="年" highlight={h('experienceYears')}/></>}
                 {s==='talent'&&<>{YesNoSlot('你的学士学位由高才通合资格大学颁授吗？','eligibleUniversity',update,profile,h)}{YesNoSlot('你的学士学位在近五年颁授吗？','recentBachelor',update,profile,h)}{YesNoSlot('你是香港全日制经本地评审学士课程的非本地毕业生吗？','hkBachelor',update,profile,h)}<Choice label="申请前一年的全年收入是否达到250万港元或等值外币？" df="income" value={profile.income} onChange={v=>update('income',v)} options={Object.entries(labels.income)} highlight={h('income')}/></>}
-                {s==='permit'&&<><p className="section-note accent-note">港澳通行证及签注仅适用于内地中国居民；非内地居民凭旅行证件入境，无需办理。这里先核对证件情况，不代表现在就要办理，实际办理顺序以官方指引为准。</p>{profile.residency===''&&<p className="section-note">先在上面确认居民身份，这里按「内地居民」口径先作答。</p>}{profile.residency!=='nonmainland'&&<><Choice label="《往来港澳通行证》及签注，你的情况是？" df="permitHeld" value={profile.permitHeld} onChange={v=>{update('permitHeld',v);if(v!=='yes')update('permitEndorsement','');}} options={PERMIT_OPTIONS} highlight={h('permitHeld')}/>{profile.permitHeld==='yes'&&YesNoSlot('赴港签注当前有效吗？','permitEndorsement',update,profile,h,'签注有效指仍在有效期内且剩余次数足够本次使用。')}{profile.permitHeld==='no'&&<p className="section-note">可在「我的计划」中领取「申领往来港澳通行证」待办；办理规则以国家移民管理局官方要求为准。</p>}{profile.permitHeld==='na'&&<p className="section-note">已标记为不适用：凭有效旅行证件来港即可，后续不再提示证件核对。</p>}</>}</>}
+                {s==='permit'&&<><p className="section-note accent-note">你选择了「办理港澳通行证及签注」目标。该证件仅适用于内地中国居民；非内地居民凭旅行证件入境，无需办理。先核对证件情况，下一步要办的事会自动排进「我的计划」。</p>{profile.residency===''&&<p className="section-note">先在上面确认居民身份，这里按「内地居民」口径先作答。</p>}{profile.residency!=='nonmainland'&&<><Choice label="《往来港澳通行证》及签注，你的情况是？" df="permitHeld" value={profile.permitHeld} onChange={v=>{update('permitHeld',v);if(v!=='yes')update('permitEndorsement','');}} options={PERMIT_OPTIONS} highlight={h('permitHeld')}/>{profile.permitHeld==='yes'&&YesNoSlot('赴港签注当前有效吗？','permitEndorsement',update,profile,h,'签注有效指仍在有效期内且剩余次数足够本次使用。')}{profile.permitHeld==='no'&&<p className="section-note">可在「我的计划」中领取「申领往来港澳通行证」待办；办理规则以国家移民管理局官方要求为准。</p>}{profile.permitHeld==='na'&&<p className="section-note">已标记为不适用：凭有效旅行证件来港即可，后续不再提示证件核对。</p>}</>}</>}
               </section>)}
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
-                <button className="text-button" onClick={back}><ArrowLeft size={17}/> 上一关</button>
+                <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
                 <button className="primary" onClick={finishLevel2}>{l2Done?'完成第 2 关，核对匹配结果':'填写完成后继续'} <ArrowRight size={18}/></button>
               </div>
             </>}
@@ -480,14 +504,15 @@ export default function App() {
               {!loading&&!error&&results.length===0&&<p className="exp-hint">还没有可展示的结果；点击「重新核对」获取。</p>}
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
               <div className="form-actions">
-                <button className="text-button" onClick={back}><ArrowLeft size={17}/> 上一关</button>
+                <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
                 {!confirmed
                   ? <button className="primary" onClick={confirmReview} disabled={loading||error||!results.length}>{loading?'核对中…':'完成核对 ✓'}</button>
                   : <><span className="l3-done-note" role="status">✓ 已完成核对（流程完成，不代表符合政策或获批）</span><button className="primary" onClick={()=>navigate('/service')}>查看匹配结果 <ArrowRight size={18}/></button></>}
               </div>
             </>}
+            </div>
           </div>
-        </div>
+        </div>}
       </div></section>
     </main>}
 

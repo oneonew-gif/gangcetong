@@ -4,12 +4,13 @@ export const initial = { goals: [], age:'', location:'', residency:'', nationali
 
 /* 前端兜底目标清单（正常以 /api/goals 为准，内容层一致） */
 export const GOALS = [
+  { id: 'permit', name: '办理港澳通行证及签注', short: '办证', desc: '先解决证件与签注，把来港的第一步走通', related: [] },
   { id: 'study', name: '来港读书', short: '读书', desc: '找学校、办理学生签证，毕业后可衔接 IANG', related: ['stay'] },
   { id: 'stay', name: '毕业后留港', short: '留港', desc: 'IANG 非本地毕业生留港／回港就业安排', related: ['study'] },
   { id: 'work', name: '来港工作', short: '工作', desc: '找工作、核对就业或人才入境路径', related: [] }
 ];
 
-/* 港澳通行证不再作为独立目标，改为选定目标后的第一项证件核对入口（permitHeld：yes=已有 / no=需要了解 / na=不适用） */
+/* 选「办理港澳通行证及签注」目标后的证件核对问题（permitHeld：yes=已有 / no=需要了解 / na=不适用） */
 export const PERMIT_OPTIONS = [['yes', '已有'], ['no', '需要了解'], ['na', '不适用']];
 
 export const GOAL_NAME = Object.fromEntries(GOALS.map((g) => [g.id, g.name]));
@@ -30,9 +31,9 @@ export const checkText = {met:'已满足',unknown:'待确认',unmet:'未满足'}
 export const fieldNames = {age:'年龄',location:'目前所在地',residency:'居民身份',nationality:'国籍 / 地区',hkStatus:'目前在港身份',education:'最高学历',nonLocalStudent:'非本地学生身份',hkAccredited:'香港认可课程',courseYear:'至少一个学年',graduationDate:'毕业日期',jobOffer:'香港聘用通知',jobRelevant:'工作与背景相关',jobDegreeLevel:'学位级别职位',marketSalary:'市场薪酬',localTalentGap:'本地招聘情况',experienceYears:'近五年工作经验',eligibleUniversity:'合资格大学学士学位',recentBachelor:'近五年学士毕业',hkBachelor:'香港本地学士课程',income:'上一年收入',admissionOffer:'香港院校录取',eligibleCourse:'合资格课程',sponsor:'在港保证人',financialProof:'经济证明',permitHeld:'港澳通行证',permitEndorsement:'签注有效',travelFirstVisit:'首次访港',travelDays:'计划停留天数'};
 
 export const stepTitle = { basics:'先了解你的情况', study:'关于你的来港学习计划', graduate:'毕业与 IANG 类别', work:'工作机会与经历', talent:'再看看人才计划', permit:'先核对证件情况' };
-export const stepSub = { basics:'这些问题所有目标共用，只需回答一次。', study:'录取是学生签证的前置条件，未获录取也有下一步可做。', graduate:'这会影响 IANG 应届与非应届类别。', work:'聘用与职位条件会影响就业路径。', talent:'高才通按 A／B／C 三类路径核对。', permit:'港澳通行证及签注仅适用于内地中国居民；先核对证件情况，不等于现在就要办理。' };
+export const stepSub = { basics:'这些问题所有目标共用，只需回答一次。', study:'录取是学生签证的前置条件，未获录取也有下一步可做。', graduate:'这会影响 IANG 应届与非应届类别。', work:'聘用与职位条件会影响就业路径。', talent:'高才通按 A／B／C 三类路径核对。', permit:'港澳通行证及签注仅适用于内地中国居民；先核对证件情况，下一步要办的事会自动排进「我的计划」。' };
 
-/* 第二关内部的问卷分段顺序：共用问题在前，再按所选目标展开，最后是证件核对（内地居民或身份未定时显示） */
+/* 第二关内部的问卷分段顺序：共用问题在前，再按所选目标展开；证件分段只属于「办理港澳通行证及签注」目标 */
 export function buildSteps(p) {
   const steps = [];
   const g = Array.isArray(p.goals) ? p.goals : [];
@@ -44,7 +45,7 @@ export function buildSteps(p) {
     steps.push('work');
     if (p.jobOffer !== 'yes' && p.exploreTalent === 'yes') steps.push('talent');
   }
-  if (p.residency !== 'nonmainland') steps.push('permit');
+  if (g.includes('permit')) steps.push('permit');
   return steps;
 }
 

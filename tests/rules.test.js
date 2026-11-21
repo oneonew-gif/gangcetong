@@ -62,12 +62,30 @@ test('TTPS B ready; C pending on annual quota', () => {
 });
 
 test('permit todos derive for mainland residents with selected goals (na = not applicable)', () => {
-  /* 通行证不再是独立目标：内地居民选定目标后按证件核对答案生成待办 */
+  /* 通行证待办：内地居民任选目标后按证件核对答案生成；'na'＝不适用 */
   assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), true);
   assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no' }).includes('permit-endorsement'), true);
   assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'na' }).includes('permit-apply'), false);
   assert.equal(todos({ goals: ['work'], residency: 'nonmainland', permitHeld: 'no' }).includes('permit-apply'), false);
   assert.equal(todos({ goals: [], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), false);
+});
+
+test('permit is a first-class goal: goal result + todos, no duplicate permit todos', () => {
+  /* 未持有通行证 → prerequisite（先申领），并生成办证待办且不重复 */
+  const p = { goals: ['permit'], residency: 'mainland', permitHeld: 'no' };
+  const g = goal(p, 'permit');
+  assert.equal(g.status, 'prerequisite');
+  assert.equal(g.route.includes('港澳通行证'), true);
+  const ids = todos(p);
+  assert.equal(ids.includes('permit-apply'), true);
+  assert.equal(ids.filter((id) => id === 'permit-apply').length, 1);
+  /* 已有证件且签注有效 → ready；签注失效 → prerequisite（先办签注） */
+  assert.equal(goal({ goals: ['permit'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'yes' }, 'permit').status, 'ready');
+  assert.equal(goal({ goals: ['permit'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no' }, 'permit').status, 'prerequisite');
+  /* 非内地居民选择该目标 → 不适用（ineligible），且无办证待办 */
+  const nm = { goals: ['permit'], residency: 'nonmainland' };
+  assert.equal(goal(nm, 'permit').status, 'ineligible');
+  assert.equal(todos(nm).includes('permit-apply'), false);
 });
 
 test('todos derive from goals and state; editing goals cleans derived results', () => {

@@ -143,7 +143,7 @@ function saveMemorySession(sessionId, { profile, todos }) {
 function statusLabel(status) {
   return { ready: '目前可继续办理', prerequisite: '先完成前置事项', needs_info: '需要补充信息', ineligible: '当前路径不适用' }[status] || status;
 }
-const GOAL_NAME = { study: '来港读书', stay: '毕业后留港', work: '来港工作' };
+const GOAL_NAME = { permit: '办理港澳通行证及签注', study: '来港读书', stay: '毕业后留港', work: '来港工作' };
 
 function briefContext(session) {
   const plan = session?.plan;
