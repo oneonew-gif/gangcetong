@@ -1,6 +1,7 @@
 /* 统一请求层：超时、取消、一次性重试、公共政策数据去重、流式读取、匿名会话头。 */
 
 import { getSessionId } from './session.js';
+import { goalsToIntent } from './constants.js';
 
 const DEFAULT_TIMEOUT = 12000;
 const AI_TIMEOUT = 30000;
@@ -123,8 +124,10 @@ export function patchTodo(body, signal) {
   return fetchJson('/api/todos', { method: 'PATCH', body, signal, timeout: 10000 });
 }
 
-export function recomputeTodos(signal) {
-  return fetchJson('/api/todos/recompute', { method: 'POST', body: {}, signal, timeout: 15000 });
+export function recomputeTodos(profilePatch = {}, syncPlan = false, signal) {
+  /* profilePatch：证件相关字段（goals/residency/permitHeld/permitEndorsement/permitPlan），服务端逐项校验
+     syncPlan=true：同一次请求把派生待办并入「我的计划」清单（问卷追问「加入我的计划」即时落地用） */
+  return fetchJson('/api/todos/recompute', { method: 'POST', body: { profilePatch, syncPlan }, signal, timeout: 15000 });
 }
 
 /* ----- 提醒 ----- */
@@ -219,11 +222,23 @@ export async function chatStream({ kind = 'general', question, policyId, plan, s
   return { available: true };
 }
 
-/* 知乎「相关经验」：只传政策 ID 与来港目的，不传个人资料 */
+/* 知乎「相关经验」：只传政策 ID 与来港目的，不传个人资料。
+   intent 从 goals 推导（表单不写 intent 字段），保证检索词带上读书申请／毕业留港／工作签证限定。 */
 export function fetchExperiences(policyId, profile, signal) {
   return fetchJson('/api/zhihu/experiences', {
     method: 'POST',
-    body: { policyId, profile: { intent: profile?.intent || '' } },
+    body: { policyId, profile: { intent: profile?.intent || goalsToIntent(profile?.goals) } },
+    signal,
+    timeout: 15000
+  });
+}
+
+/* 真实路径验证：结构化相似经验（5 层模型），服务端本地匹配，不向外部发送个人资料；
+   响应里附带知乎原帖链接（若配置了密钥），供「原帖依据」跳转。 */
+export function fetchPathExperiences(policyId, profile, signal) {
+  return fetchJson('/api/experiences', {
+    method: 'POST',
+    body: { policyId, profile: profile || {} },
     signal,
     timeout: 15000
   });
