@@ -1,9 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleHelp, GripHorizontal, MoreVertical, RotateCcw, Sparkles } from 'lucide-react';
-import { initial, GOALS, GOAL_NAME, labels, statusText, statusIcon, stepTitle, stepSub, buildSteps, validate, stepDone, fieldNames, intentToGoals, PERMIT_OPTIONS } from './lib/constants.js';
-import { nationalities, nationalityExtras, nationalityOptionText, nationalityLabel } from '../shared/nationalities.js';
-import { aiStatus, chatStream, getGoals, saveMemory, computePlan } from './lib/api.js';
-import { getSessionId } from './lib/session.js';
+import { initial, GOALS, GOAL_NAME, labels, statusText, statusIcon, stepTitle, stepSub, buildSteps, validate, stepDone, fieldNames, intentToGoals, PERMIT_STATE_OPTIONS, permitNeedsPlan } from './lib/constants.js';
+import { nationalitiesRest, pinnedNationalities, nationalityExtras, nationalityOptionText, nationalityLabel } from '../shared/nationalities.js';
+import { aiStatus, chatStream, getGoals, saveMemory, computePlan, recomputeTodos, deleteMemory } from './lib/api.js';
+import { getSessionId, hasSessionId, clearSessionId } from './lib/session.js';
 
 /* 政策详情是典型非首屏模块：拆成独立 chunk */
 const PolicyDetail = lazy(() => import('./PolicyDetail.jsx'));
@@ -21,6 +21,85 @@ function prefetchDetail() {
 const PROFILE_KEY = 'gct.profile.v2';
 const QUIZ_KEY = 'gct.quiz.v2'; /* { level, confirmed, matchedKey }：螺旋进度持久化 */
 
+/* —— 页面切换触摸手势 ——
+   位移 ≥ 屏高 12%（≥70px）、横向 ≤ 屏宽 16%、按下到松手 ≤ 800ms；
+   触发后短暂冷却，滚轮按“一次手势会话”只触发一次，避免惯性连跳 */
+const SWIPE_MOUNT_GUARD = 220, SWIPE_COOLDOWN = 320, SWIPE_MAX_MS = 800, SWIPE_WHEEL = 120, SWIPE_WHEEL_TRACKPAD = 600;
+const SWIPE_NAV_LOCK = 320, WHEEL_SESSION_GAP = 120;
+/* 导航锁：触摸切页后 320ms 内不再响应，避免连触 */
+let navLockUntil = 0;
+const lockNav = (ms = SWIPE_NAV_LOCK) => { navLockUntil = performance.now() + ms; };
+/* 滚轮会话：同一次触控板惯性算一个会话，只允许切一页；静默 120ms 后才开始下一次 */
+let wheelSessionAt = 0, wheelSessionUsed = false;
+/* 这些区域自己可滚动或属于弹层：手势只滚它们，不参与切页 */
+const GESTURE_SKIP = '.date-pop,.level-modal,.home-chat,.fab-menu-pop,.plan-gate-modal';
+/* 手势落在可滚动卡片里、且还能按手势方向继续滚时，让卡片自己滚；
+   已经滚到边界则允许切页（计划页上滑回政策匹配用） */
+function scrollBlocks(target, dy) {
+  const el = target?.target || target;
+  const sc = el?.closest?.('.wb-card-body');
+  if (!sc) return false;
+  return dy > 0 ? sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1 : sc.scrollTop > 0;
+}
+/* 滚轮切页：鼠标滚轮累计 ≥120 触发；触控板累计 ≥600 触发。
+   同一次惯性会话只切一页，静默 120ms 后自动开始下一次，不需要额外唤醒 */
+function bindWheelGestures(el, { up, down }) {
+  let acc = 0, lastDir = 0, timer = 0, mounted = performance.now();
+  const onWheel = e => {
+    const dy = e.deltaY; if (!dy) return;
+    if (e.target?.closest?.(GESTURE_SKIP)) return;
+    const now = performance.now();
+    if (now - wheelSessionAt > WHEEL_SESSION_GAP) wheelSessionUsed = false;
+    wheelSessionAt = now;
+    if (now - mounted < SWIPE_MOUNT_GUARD) return;
+    clearTimeout(timer); timer = setTimeout(() => { acc = 0; lastDir = 0; }, WHEEL_SESSION_GAP + 80);
+    if (wheelSessionUsed) return;
+    const abs = Math.abs(dy), mouse = e.deltaMode !== 0 || abs >= 100;
+    const dir = dy > 0 ? 1 : -1, act = dir > 0 ? up : down;
+    if (!act || !act.guard(e)) { acc = 0; lastDir = dir; return; }
+    if (dir !== lastDir) { acc = 0; lastDir = dir; }
+    acc += abs;
+    if (acc >= (mouse ? SWIPE_WHEEL : SWIPE_WHEEL_TRACKPAD)) {
+      acc = 0; wheelSessionUsed = true; act.go();
+    }
+  };
+  el.addEventListener('wheel', onWheel, { passive: true });
+  return () => { el.removeEventListener('wheel', onWheel); clearTimeout(timer); };
+}
+function bindSwipeGestures(el, actions) {
+  let y0 = 0, x0 = 0, t0 = 0, tgt = null, mounted = performance.now(), coolUntil = 0;
+  const TH = () => Math.max(70, window.innerHeight * 0.12);
+  const XL = () => window.innerWidth * 0.16;
+  const clearHint = () => actions.setHint(null);
+  const onTS = e => {
+    const now = performance.now();
+    if (now - mounted < SWIPE_MOUNT_GUARD || now < coolUntil || now < navLockUntil) return;
+    if (e.target?.closest?.(GESTURE_SKIP)) return; /* 弹层 / 可滚动卡片不参与切页 */
+    tgt = e.target;
+    y0 = e.touches[0]?.clientY || 0; x0 = e.touches[0]?.clientX || 0; t0 = now;
+  };
+  const onTM = e => {
+    if (!t0) return;
+    const dy = y0 - (e.touches[0]?.clientY || 0), dx = Math.abs(x0 - (e.touches[0]?.clientX || 0));
+    const act = dy > 0 ? actions.up : actions.down;
+    if (!act || !act.guard(tgt)) return clearHint();
+    if (Math.abs(dy) > TH() * 0.6 && dx <= XL()) actions.setHint(act.hint); else clearHint();
+  };
+  const onTE = e => {
+    if (!t0) return;
+    const y = e.changedTouches[0]?.clientY || 0, x = e.changedTouches[0]?.clientX || 0;
+    const dy = y0 - y, dx = Math.abs(x0 - x), dt = performance.now() - t0;
+    t0 = 0; clearHint();
+    if (dt > SWIPE_MAX_MS || dx > XL()) return;
+    const act = dy > 0 ? actions.up : actions.down;
+    if (act && act.guard(tgt) && Math.abs(dy) >= TH()) { coolUntil = performance.now() + SWIPE_COOLDOWN; act.go(); }
+  };
+  el.addEventListener('touchstart', onTS, { passive: true });
+  el.addEventListener('touchmove', onTM, { passive: true });
+  el.addEventListener('touchend', onTE, { passive: true });
+  return () => { el.removeEventListener('touchstart', onTS); el.removeEventListener('touchmove', onTM); el.removeEventListener('touchend', onTE); };
+}
+
 /* 「帮我整理」带入项的可读文案 */
 function broughtItems(keys, p) {
   const name = fieldNames;
@@ -33,7 +112,7 @@ function broughtItems(keys, p) {
     : k === 'residency' ? (labels.residency[p.residency] || '')
     : k === 'hkStatus' ? (labels.hkStatus[p.hkStatus] || '')
     : k === 'nationality' ? ''
-    : k === 'permitHeld' ? ({ yes: '已有', no: '需要了解', na: '不适用' }[p[k]] || '')
+    : k === 'permitHeld' ? ({ yes: '已办好', no: '未办理', na: '不适用' }[p[k]] || '')
     : k === 'permitEndorsement' ? (labels.yesNo[p[k]] || '')
     : (labels.yesNo[p[k]] || '');
   return keys.map(k => [name[k] || k, val(k)]).filter(([, v]) => v);
@@ -110,10 +189,11 @@ function Choice({label,value,options,onChange,compact=false,highlight=false,df})
 function Select({label,value,options,onChange,highlight=false,df}) { return <label className={`field ${highlight?'field-brought':''}`} data-field={df||undefined}><span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span><span className="select-wrap"><select value={value} onChange={e=>onChange(e.target.value)}><option value="">请选择</option>{options.map(([v,t])=><option value={v} key={v}>{t}</option>)}</select><ChevronDown size={18}/></span></label>; }
 function NationalitySelect({label,value,onChange,highlight=false,df}) {
   const option=n=>{const t=nationalityOptionText(n);return <option value={n.code} key={n.code}>{t}</option>;};
-  return <label className={`field ${highlight?'field-brought':''}`} data-field={df||undefined}><span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span><span className="select-wrap"><select value={value} onChange={e=>onChange(e.target.value)}><option value="">请选择</option><optgroup label="国家 / 地区（ISO 3166-1）">{nationalities.map(option)}</optgroup><optgroup label="特殊情况">{nationalityExtras.map(option)}</optgroup></select><ChevronDown size={18}/></span></label>;
+  return <label className={`field ${highlight?'field-brought':''}`} data-field={df||undefined}><span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span><span className="select-wrap"><select value={value} onChange={e=>onChange(e.target.value)}><option value="">请选择</option>{pinnedNationalities.map(option)}<optgroup label="国家 / 地区（ISO 3166-1）">{nationalitiesRest.map(option)}</optgroup><optgroup label="特殊情况">{nationalityExtras.map(option)}</optgroup></select><ChevronDown size={18}/></span></label>;
 }
 function DatePicker({label,value,onChange,help,placeholder='例如 2026-09-15',highlight=false,df}) {
   const [open,setOpen]=useState(false);
+  const [up,setUp]=useState(false); /* 下方视口放不下时向上弹，保证日历完整在视口内 */
   const wrapRef=useRef(null);
   const valid=/^\d{4}-\d{2}-\d{2}$/.test(value||'');
   const selected=valid?value:'';
@@ -129,8 +209,8 @@ function DatePicker({label,value,onChange,help,placeholder='例如 2026-09-15',h
   const pick=d=>{onChange(`${view.y}-${pad(view.m+1)}-${pad(d)}`);setOpen(false);};
   return <div className={`field date-field ${highlight?'field-brought':''}`} ref={wrapRef} data-field={df||undefined}>
     <span className="field-label">{label}{highlight&&<span className="brought-tag">✓ 已带入</span>}</span>
-    <span className="input-wrap"><input type="text" readOnly aria-label={label} aria-expanded={open} value={value||''} placeholder={placeholder} onClick={()=>setOpen(o=>!o)}/><ChevronDown size={18}/></span>
-    {open&&<div className="date-pop" role="dialog" aria-label="选择毕业日期">
+    <span className="input-wrap"><input type="text" readOnly aria-label={label} aria-expanded={open} value={value||''} placeholder={placeholder} onClick={()=>{const r=wrapRef.current&&wrapRef.current.getBoundingClientRect();setUp(!!r&&window.innerHeight-r.bottom<370);setOpen(o=>!o);}}/><ChevronDown size={18}/></span>
+    {open&&<div className={`date-pop ${up?'up':''}`} role="dialog" aria-label="选择毕业日期">
       <div className="date-head">
         <button type="button" aria-label="上一年" onClick={()=>setView(v=>({...v,y:v.y-1}))}>«</button>
         <button type="button" aria-label="上一月" onClick={()=>moveMonth(-1)}>‹</button>
@@ -185,9 +265,9 @@ function GoalPicker({selected, onToggle, goalMap, mapError, onRetryMap}) {
 
 const SPIRAL_PATH = 'M 70 305 C 190 350 420 350 540 292 C 645 240 630 130 470 122 C 350 116 292 160 300 208 C 308 254 380 268 440 244 C 505 219 545 160 555 105';
 const SPIRAL_NODES = [
-  { n: 1, label: '选择目标', x: 70, y: 305, lx: 70, ly: 268 },
-  { n: 2, label: '填写个人情况', x: 318, y: 216, lx: 356, ly: 196 },
-  { n: 3, label: '核对匹配结果', x: 555, y: 105, lx: 590, ly: 70 }
+  { n: 1, label: '选择目标', x: 70, y: 305 },
+  { n: 2, label: '填写个人情况', x: 318, y: 216 },
+  { n: 3, label: '核对匹配结果', x: 555, y: 105 }
 ];
 const LEVEL_NAMES = { 1: '选择目标', 2: '填写个人情况', 3: '核对匹配结果' };
 
@@ -225,7 +305,11 @@ function SpiralMap({ progress, unlocked, current, lockedMsg, onSelect, reduceMot
       <path ref={pathRef} className="spiral-path-base" d={SPIRAL_PATH} fill="none"/>
       {metrics&&current>1&&<path className="spiral-path-done" d={SPIRAL_PATH} fill="none" style={{ strokeDasharray: `${doneLen} ${metrics.total+10}` }}/>}
       {metrics&&!reduceMotion&&justCompleted&&current<=3&&<circle className="spiral-dot" r="7" fill="#176555" style={{ offsetPath: `path('${SPIRAL_PATH}')`, '--dot-from': `${dotFromPct}%`, '--dot-to': `${dotToPct}%` }}/>}
-      {SPIRAL_NODES.map((node,i)=><g key={node.n}
+      {SPIRAL_NODES.map((node,i)=>{
+        /* 标签统一排在图标正上方：文字基线 cy-38、「当前关卡」基线 cy-62，节点间只差坐标。
+           虚线按文字实测宽度（CJK 每字≈字号）偏移，固定留 14px 间距，避免与文字挤压。 */
+        const labelHalf = node.label.length * 17 / 2;
+        return <g key={node.n}
         className={`spiral-node ${node.n===current?'current':''} ${node.n<=progress?'done':''} ${node.n>unlocked?'locked':''}`}
         onClick={()=>onSelect(node.n)}
         role="button" tabIndex={0} aria-label={`第${node.n}关：${node.label}${node.n<=progress?'（已完成）':node.n===current?'（当前）':node.n>unlocked?'（未解锁）':''}`}
@@ -235,14 +319,22 @@ function SpiralMap({ progress, unlocked, current, lockedMsg, onSelect, reduceMot
         {node.n<=progress
           ? <path className="spiral-check" d={`M ${node.x-8} ${node.y} l 5.5 6 l 11 -12`} fill="none"/>
           : <text className="spiral-num" x={node.x} y={node.y+6} textAnchor="middle">{String(node.n).padStart(2,'0')}</text>}
-        <text className="spiral-label" x={node.lx} y={node.ly} textAnchor={node.n===3?'end':'middle'}>{node.label}</text>
-        {node.n===current&&<text className="spiral-now" x={node.lx} y={node.ly+18} textAnchor={node.n===3?'end':'middle'}>当前关卡</text>}
-        {i<2&&<line className="spiral-ellipsis" x1={node.lx+58} y1={node.ly-4} x2={node.lx+92} y2={node.ly-4}/>}
-      </g>)}
+        <text className="spiral-label" x={node.x} y={node.y-38} textAnchor="middle">{node.label}</text>
+        {node.n===current&&<text className="spiral-now" x={node.x} y={node.y-62} textAnchor="middle">当前关卡</text>}
+        {i<2&&<line className="spiral-ellipsis" x1={node.x+labelHalf+14} y1={node.y-46} x2={node.x+labelHalf+48} y2={node.y-46}/>}
+      </g>;})}
     </svg>
     {lockedMsg&&<p className="spiral-lock-msg" role="status">{lockedMsg}</p>}
   </div>;
 }
+
+/* 首页问题气泡：桌面四角漂浮、移动端横向滑动；文案保持简短，避免截断 */
+const HOME_BUBBLES = [
+  { id: 'talent', text: '高才通续签要什么条件？' },
+  { id: 'study', text: '一年制硕士好留港吗？' },
+  { id: 'work', text: '不会粤语影响找工作吗？' },
+  { id: 'tax', text: '香港薪俸税比内地低吗？' },
+];
 
 export default function App() {
   const [route,setRoute]=useState(parseRoute);
@@ -259,6 +351,10 @@ export default function App() {
   const [mapError,setMapError]=useState(false);
   const [fieldError,setFieldError]=useState('');
   const [chatOpen,setChatOpen]=useState(false);
+  const [chatEpoch,setChatEpoch]=useState(0); /* 清除记录后重挂载对话，丢弃内存里的旧消息 */
+  const [privacyOpen,setPrivacyOpen]=useState(false);
+  const [clearing,setClearing]=useState(false);
+  const [clearMsg,setClearMsg]=useState('');
   const [results,setResults]=useState([]);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
@@ -286,7 +382,57 @@ export default function App() {
   useEffect(()=>{try{sessionStorage.setItem(QUIZ_KEY,JSON.stringify({level,confirmed,matchedKey}));}catch{/* 忽略 */}},[level,confirmed,matchedKey]);
   useEffect(()=>{window.scrollTo({top:0,behavior:reduceMotion?'auto':'smooth'});},[view,level]);
   useEffect(()=>{const onPop=()=>setRoute(parseRoute());window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
+  /* 清除记录确认框：Escape 关闭（清除过程中不响应，避免状态被提前打断） */
+  useEffect(()=>{
+    if(!privacyOpen)return;
+    const onKey=e=>{if(e.key==='Escape'&&!clearing)setPrivacyOpen(false);};
+    document.addEventListener('keydown',onKey);
+    return()=>document.removeEventListener('keydown',onKey);
+  },[privacyOpen,clearing]);
   useEffect(()=>()=>{parseRef.current?.abort();},[]);
+  /* 首页下滑手势：滚轮下滑或触摸上滑 → 与「开始匹配」一致，直接进入 /quiz 三步匹配页。
+     累计 deltaY 防误触；直接改用 ref 调 openQuiz，避免 effect 闭包捕获旧 unlocked */
+  const homeRef=useRef(null),openQuizRef=useRef(null),quizBackRef=useRef(null),quizPlanRef=useRef(null);
+  /* 手势导航统一走 bindSwipeGestures（见文件顶部注释）：
+     首页：上滑 → 政策匹配；问卷页：顶部下滑 → 首页、底部上滑 → 我的计划；计划页：顶部下滑 → 政策匹配。
+     滚轮保持累计触发（桌面无"松手"，阈值提到 180）；弹窗打开时不挂监听 */
+  const [swipeHint,setSwipeHint]=useState(null);
+  useEffect(()=>{
+    if(view!=='quiz'||openLevel)return;
+    const atTop=()=>window.scrollY<=0;
+    const atBottom=()=>window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-2;
+    const goBack=()=>quizBackRef.current?.();
+    const goPlan=()=>quizPlanRef.current?.();
+    const unTouch=bindSwipeGestures(window,{
+      setHint:setSwipeHint,
+      down:{guard:atTop,hint:'松手回到首页',go:goBack},
+      up:{guard:atBottom,hint:'松手进入我的计划',go:goPlan}
+    });
+    const unWheel=bindWheelGestures(window,{
+      down:{guard:atTop,go:goBack},
+      up:{guard:atBottom,go:goPlan}
+    });
+    return()=>{unTouch();unWheel();};
+  },[view,openLevel]);
+  useEffect(()=>{
+    if(view!=='home')return;
+    const go=()=>openQuizRef.current?.(1);
+    /* 触摸绑在首页容器（避免其它浮层干扰），滚轮绑 window（光标在页头或空白处也能响应，与问卷页一致） */
+    const home=homeRef.current;
+    const unTouch=home?bindSwipeGestures(home,{setHint:setSwipeHint,up:{guard:()=>true,hint:'松手进入政策匹配',go}}):()=>{};
+    const unWheel=bindWheelGestures(window,{up:{guard:()=>true,go}});
+    return()=>{unTouch();unWheel();};
+  },[view]);
+  /* 计划页方向：上滑 → 回政策匹配；下滑不切页。
+     卡片内还能滚时先滚卡片，滚到边界后再上滑才切页 */
+  useEffect(()=>{
+    if(view!=='plan')return;
+    const goQuiz=()=>navigate('/quiz');
+    const canGo=target=>!scrollBlocks(target,1);
+    const unTouch=bindSwipeGestures(window,{setHint:setSwipeHint,up:{guard:canGo,hint:'松手回到政策匹配',go:goQuiz}});
+    const unWheel=bindWheelGestures(window,{up:{guard:canGo,go:goQuiz}});
+    return()=>{unTouch();unWheel();};
+  },[view]);
   useEffect(()=>{if(goalsData===null&&!mapError){getGoals().then(d=>setGoalsData(d)).catch(()=>setMapError(true));}},[goalsData,mapError]);
   /* 修改目标/资料导致关卡回退时，把视图收敛到已解锁范围；弹窗若指向未解锁关卡则关闭 */
   useEffect(()=>{if(level>unlocked)setLevel(unlocked);setOpenLevel(o=>o&&o>unlocked?null:o);},[unlocked]);
@@ -312,7 +458,7 @@ export default function App() {
     return()=>clearTimeout(t);
   },[locateField,view]);
 
-  const navigate=(path)=>{window.history.pushState({},'',path);setRoute(parseRoute());};
+  const navigate=(path)=>{lockNav();window.history.pushState({},'',path);setRoute(parseRoute());window.scrollTo(0,0);};
 
   const update=(key,value)=>{setProfile(p=>({...p,[key]:value}));setFieldError('');};
   const toggleGoal=(id)=>{setProfile(p=>{
@@ -323,10 +469,32 @@ export default function App() {
   });setFieldError('');};
   const goHome=()=>navigate('/');
   const openQuiz=(targetLevel=1)=>{setLockMsg('');setLevel(Math.max(1,Math.min(targetLevel,unlocked)));setOpenLevel(null);navigate('/quiz');}; /* 落地只显示路线图 */
+  openQuizRef.current=openQuiz; /* 供首页下滑手势调用，避免闭包捕获旧值 */
   const openLevelModal=(n)=>{setFieldError('');setLockMsg('');setLevel(n);setOpenLevel(n);};
   const closeLevelModal=()=>setOpenLevel(null);
+  /* 清除我的记录：先删服务端会话，成功后再清本机，避免留下「数据还在但访问不到」的残留 */
+  const clearRecords=async()=>{
+    setClearing(true);setClearMsg('');
+    let serverOk=true;
+    if(hasSessionId()){try{await deleteMemory();}catch{serverOk=false;}}
+    if(serverOk)clearSessionId(); /* 失败时保留会话标识，用户可稍后重试 */
+    try{
+      sessionStorage.removeItem(PROFILE_KEY);
+      sessionStorage.removeItem(QUIZ_KEY);
+      sessionStorage.removeItem(CHAT_KEY);
+    }catch{/* 隐私模式下忽略 */}
+    setProfile(initial);
+    setLevel(1);setConfirmed(false);setMatchedKey('');
+    setResults([]);setOpenLevel(null);setLocateField(null);
+    setChatOpen(false);setChatEpoch(e=>e+1); /* 重挂载对话，丢掉内存中的旧消息 */
+    setClearing(false);
+    if(serverOk){setPrivacyOpen(false);navigate('/');}
+    else setClearMsg('本机记录已清除，但服务端记录未能删除，请联网后重试。');
+  };
   const prevLevel=()=>openLevelModal(Math.max(1,(openLevel||level)-1));
   const back=()=>{setFieldError('');if(view==='detail'){window.history.back();return}if(view==='quiz'){if(openLevel){closeLevelModal();return}navigate('/');}else window.history.back();};
+  quizBackRef.current=back; /* 供问卷页上滑手势调用 */
+  quizPlanRef.current=()=>navigate('/plan'); /* 供问卷页下滑手势调用 */
 
   /* 关卡点击：已解锁 → 弹出该关弹窗（保留答案）；未解锁给出指引 */
   const selectLevel=(n)=>{
@@ -347,6 +515,21 @@ export default function App() {
     }
     openLevelModal(3);
   };
+
+  /* 问卷追问「加入 / 暂不需要」：先本地记录，再 await 同步到服务端（同请求写入计划清单）。
+     等 ✓ 出现时服务端已写完，用户立刻切到计划页也一定看得到；失败不打断填表，第 3 关保存资料时兜底 */
+  const [permitSyncing, setPermitSyncing] = useState(false);
+  const [permitSyncError, setPermitSyncError] = useState(false);
+  const syncPermitChoice=useCallback(async(plan)=>{
+    update('permitPlan',plan);
+    setPermitSyncError(false);
+    if(!getSessionId())return;
+    setPermitSyncing(true);
+    try{
+      await recomputeTodos({goals:profile.goals,residency:profile.residency,permitHeld:profile.permitHeld,permitEndorsement:profile.permitEndorsement,permitPlan:plan},true);
+    }catch{ setPermitSyncError(true); }
+    finally{ setPermitSyncing(false); }
+  },[profile.goals,profile.residency,profile.permitHeld,profile.permitEndorsement]);
 
   /* 核对匹配结果：保存资料（服务端合并保留手编任务）→ 取政策核对结果 */
   const runMatch=useCallback(async()=>{
@@ -416,25 +599,56 @@ export default function App() {
   const currentLevelName = LEVEL_NAMES[level];
 
   return <><Header onHome={goHome} showBack={view!=='home'&&view!=='plan'} onBack={back} onMatch={()=>openQuiz(level)} onPlan={()=>navigate('/plan')} current={view==='home'?'home':view==='plan'?'plan':'match'}/>
-    {view==='home'&&<main className="home home-v3">
+    {swipeHint&&<div className="swipe-hint" role="status">{swipeHint}</div>}
+    {view==='home'&&<main className="home home-v3" ref={homeRef}>
       <section className="home-hero">
+        <div className="hero-decor" aria-hidden="true">
+          <div className="hero-dot-grid"/>
+          <div className="hero-glow"/>
+          <div className="hero-ring hero-ring-1"/>
+          <div className="hero-ring hero-ring-2"/>
+          <span className="hero-spark s1"/>
+          <span className="hero-spark s2"/>
+          <span className="hero-spark s3"/>
+          <span className="hero-spark s4"/>
+        </div>
+
         <div className="hero-eyebrow"><span className="hero-dash"/>香港政策导航<span className="hero-dash"/></div>
         <h1>看清政策，<br/><em>找到来港的方向。</em></h1>
         <button className="primary home-cta" onClick={()=>openQuiz(1)}>开始匹配 <ArrowRight size={20}/></button>
-        <div className="hero-path" aria-label="流程：你的情况 → 适用政策 → 下一步">
-          <span className="path-node"><i/>你的情况</span><span className="path-line"/><span className="path-node"><i/>适用政策</span><span className="path-line"/><span className="path-node"><i/>下一步</span>
+
+        {/* 移动端：横向滑动的问题气泡；桌面端隐藏 */}
+        <div className="hero-questions" aria-label="大家都在问">
+          {HOME_BUBBLES.map(b=><button key={b.id} type="button" onClick={()=>setChatOpen(true)}>
+            <span className="hero-bubble-avatar"><Bot size={15}/></span>
+            <span>{b.text}</span>
+          </button>)}
         </div>
-      </section>
-      <section className="home-second">
-        <h2>让复杂政策，变得更清楚</h2>
-        <p>从了解条件，到看清下一步。</p>
+
+        <button className="hero-scroll-hint" onClick={()=>openQuiz(1)} aria-label="向下滑动，进入政策匹配">
+          向下滑动 <ChevronDown size={15} aria-hidden="true"/>
+        </button>
+
+        {/* 桌面端：四角漂浮的问题气泡；移动端隐藏 */}
+        <div className="hero-bubbles">
+          {HOME_BUBBLES.map((b,i)=><button key={b.id} type="button" className={`hero-bubble bubble-${i+1}`} onClick={()=>setChatOpen(true)} title={b.text}>
+            <span className="hero-bubble-avatar"><Bot size={16}/></span>
+            <span className="hero-bubble-text">{b.text}</span>
+            <span className="hero-bubble-go"><ArrowRight size={14} aria-hidden="true"/></span>
+          </button>)}
+        </div>
+
+        {/* 隐私入口：匿名使用说明 + 清除本机与服务端记录 */}
+        <div className="hero-privacy">
+          <span>匿名使用，资料仅保存在本机与本次会话</span>
+          <button type="button" onClick={()=>{setClearMsg('');setPrivacyOpen(true);}}>清除我的记录</button>
+        </div>
       </section>
     </main>}
 
     {view==='quiz'&&<main className="quiz-spiral">
       <section className="spiral-area"><div className="spiral-inner">
         <h1 className="spiral-title">三步通关</h1>
-        <p className="spiral-sub">点击任意关卡节点，在弹窗中完成这一关的问题；已完成的关卡随时可以回来修改。</p>
         <SpiralMap progress={progress} unlocked={unlocked} current={level} lockedMsg={lockMsg} onSelect={selectLevel} reduceMotion={reduceMotion}/>
         {openLevel!=null&&<div className="level-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)closeLevelModal();}}>
           <div className={`level-modal ${level===1?'lv1':level===2?'lv2':'lv3'}`} key={level} role="dialog" aria-modal="true" aria-label={`第 ${level} 关 · ${LEVEL_NAMES[level]}`}>
@@ -462,10 +676,6 @@ export default function App() {
                 <p>懒得多填？点右下角 <b>AI 助手</b>，选「帮我整理」说一句「我在香港读硕士，今年毕业」——它会<b>帮你整理并填好问卷</b>，你确认即可。</p>
               </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
-              <div className="form-actions">
-                {level>1&&<button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>}
-                <button className="primary" onClick={finishLevel1}>{l1Done?'完成第 1 关，去填写个人情况':'选择目标后继续'} <ArrowRight size={18}/></button>
-              </div>
             </>}
             {level===2&&<>{bringBanner}
               {l2Steps.map(s=><section key={s} className="quiz-section" data-step={s}>
@@ -476,22 +686,25 @@ export default function App() {
                 {s==='graduate'&&<>{YesNoSlot('你曾持学生签证在香港修读课程吗？','nonLocalStudent',update,profile,h)}{profile.nonLocalStudent==='no'&&<p className="section-note accent-note">IANG 面向曾在港就读的非本地毕业生。可以先叠加「来港读书」目标，学业完成后自动衔接这一步。</p>}{profile.nonLocalStudent==='yes'&&<>{YesNoSlot('课程是否由香港认可院校开办，且全日制、经本地评审？','hkAccredited',update,profile,h)}{YesNoSlot('课程修业期是否不少于一个学年？','courseYear',update,profile,h)}<DatePicker label="毕业证书上的毕业日期" df="graduationDate" value={profile.graduationDate} onChange={v=>update('graduationDate',v)} help="点击日历选择日期，格式 YYYY-MM-DD；未毕业可以留空。" highlight={h('graduationDate')}/></>}</>}
                 {s==='work'&&<>{YesNoSlot('已有香港雇主的聘用通知吗？','jobOffer',update,profile,h)}{profile.jobOffer==='no'&&<p className="section-note accent-note">还没有聘用是常见情况：可以继续推进求职，或在下一步选择核对高才通资格（申请时不要求先有香港聘用）。</p>}{profile.jobOffer==='no'&&(YesNoSlot('要不要顺便核对高才通 A／B／C 类资格？','exploreTalent',update,profile,h,null,Object.entries({yes:'要',no:'先不用'})))}{profile.jobOffer==='yes'&&<>{YesNoSlot('职位与你的学历或工作经验相关吗？','jobRelevant',update,profile,h)}{(profile.goals.includes('stay')||profile.nonLocalStudent==='yes')&&YesNoSlot('这份工作通常由学位持有人担任吗？','jobDegreeLevel',update,profile,h)}{YesNoSlot('薪酬福利达到香港同类职位市场水平吗？','marketSalary',update,profile,h)}{YesNoSlot('雇主能说明该职位不易由本地人担任吗？','localTalentGap',update,profile,h)}</>}<Input label="近五年累积工作经验" df="experienceYears" value={profile.experienceYears} type="number" min="0" max="50" placeholder="不确定可留空" onChange={v=>update('experienceYears',v)} suffix="年" highlight={h('experienceYears')}/></>}
                 {s==='talent'&&<>{YesNoSlot('你的学士学位由高才通合资格大学颁授吗？','eligibleUniversity',update,profile,h)}{YesNoSlot('你的学士学位在近五年颁授吗？','recentBachelor',update,profile,h)}{YesNoSlot('你是香港全日制经本地评审学士课程的非本地毕业生吗？','hkBachelor',update,profile,h)}<Choice label="申请前一年的全年收入是否达到250万港元或等值外币？" df="income" value={profile.income} onChange={v=>update('income',v)} options={Object.entries(labels.income)} highlight={h('income')}/></>}
-                {s==='permit'&&<><p className="section-note accent-note">你选择了「办理港澳通行证及签注」目标。该证件仅适用于内地中国居民；非内地居民凭旅行证件入境，无需办理。先核对证件情况，下一步要办的事会自动排进「我的计划」。</p>{profile.residency===''&&<p className="section-note">先在上面确认居民身份，这里按「内地居民」口径先作答。</p>}{profile.residency!=='nonmainland'&&<><Choice label="《往来港澳通行证》及签注，你的情况是？" df="permitHeld" value={profile.permitHeld} onChange={v=>{update('permitHeld',v);if(v!=='yes')update('permitEndorsement','');}} options={PERMIT_OPTIONS} highlight={h('permitHeld')}/>{profile.permitHeld==='yes'&&YesNoSlot('赴港签注当前有效吗？','permitEndorsement',update,profile,h,'签注有效指仍在有效期内且剩余次数足够本次使用。')}{profile.permitHeld==='no'&&<p className="section-note">可在「我的计划」中领取「申领往来港澳通行证」待办；办理规则以国家移民管理局官方要求为准。</p>}{profile.permitHeld==='na'&&<p className="section-note">已标记为不适用：凭有效旅行证件来港即可，后续不再提示证件核对。</p>}</>}</>}
+                {s==='permit'&&<><p className="section-note accent-note">港澳通行证及签注仅适用于内地中国居民；非内地居民凭旅行证件入境，无需办理。无论选了哪个目标，这里都会先核对一次证件情况。</p>{profile.residency===''&&<p className="section-note">先在上面确认居民身份，这里按「内地居民」口径先作答。</p>}{profile.residency!=='nonmainland'&&<><Choice label="你的往来港澳通行证和签注，现在是什么情况？" df="permitHeld" value={profile.permitHeld==='yes'?(profile.permitEndorsement==='yes'?'all':'endorsement'):profile.permitHeld==='no'?'none':''} onChange={v=>{if(v==='all'){update('permitHeld','yes');update('permitEndorsement','yes');}else if(v==='endorsement'){update('permitHeld','yes');update('permitEndorsement','no');}else{update('permitHeld','no');update('permitEndorsement','');}update('permitPlan','');}} options={PERMIT_STATE_OPTIONS} highlight={h('permitHeld')}/>{profile.permitHeld==='yes'&&profile.permitEndorsement==='no'&&<p className="section-note">签注须在有效期内且次数足够本次使用；建议先与出入境部门确认，再安排赴港行程。</p>}{permitNeedsPlan(profile)&&<div className="permit-follow" role="group" aria-label="是否加入我的计划">
+                    <p className="permit-follow-q">要不要把「办证 + 签注」这两件事排进我的计划？</p>
+                    <div className="permit-follow-actions">
+                      <button type="button" disabled={permitSyncing} className={`primary sm ${profile.permitPlan==='add'?'is-picked':''}`} onClick={()=>syncPermitChoice('add')}>{permitSyncing&&profile.permitPlan==='add'?'加入中…':profile.permitPlan==='add'?'✓ 已加入计划':'加入我的计划'}</button>
+                      <button type="button" disabled={permitSyncing} className={profile.permitPlan==='skip'?'is-picked':''} onClick={()=>syncPermitChoice('skip')}>{permitSyncing&&profile.permitPlan==='skip'?'记录中…':profile.permitPlan==='skip'?'已选择暂不需要':'暂不需要'}</button>
+                    </div>
+                    <p className="permit-follow-note">{permitSyncError?'刚才没有同步成功；完成核对后会自动补进计划，也可以稍后再点一次。':profile.permitPlan==='skip'?'不影响匹配结论，只是计划里不出现这两条；之后可在结果页随时补加。':'看到「✓ 已加入计划」即已写入「我的计划」，不用等核对完成。'}</p>
+                  </div>}</>}</>}
               </section>)}
               <div className="bot-hint-line">
                 <Sparkles size={16} aria-hidden="true"/>
                 <p>填不动或拿不准？随时问右下角 <b>AI 助手</b>——它能<b>解释问题、帮你整理情况并填好答案</b>。</p>
               </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
-              <div className="form-actions">
-                <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
-                <button className="primary" onClick={finishLevel2}>{l2Done?'完成第 2 关，核对匹配结果':'填写完成后继续'} <ArrowRight size={18}/></button>
-              </div>
             </>}
             {level===3&&<>
               {stale&&<div className="stale-banner" role="status"><span>个人情况已修改，下面的结果需要重新核对。</span><button className="primary sm" onClick={runMatch} disabled={loading}>{loading?'核对中':'重新核对'}</button></div>}
               <div className="summary-card">
-                <details className="profile-fold" open>
+                <details className="profile-fold">
                   <summary><span>个人情况摘要</span><ChevronDown size={18} aria-hidden="true"/></summary>
                   <div className="summary-goal">{profile.goals.length?profile.goals.map(id=>GOAL_NAME[id]).join('、'):'尚未选择目标'}<button className="summary-edit" onClick={()=>editField('goals')}>修改目标 <ChevronRight size={14}/></button></div>
                   <div className="summary-grid">{summaryFieldsV2(profile).filter(f=>f.step!=='goals').map(({key,value,step:target})=><button key={key} className="summary-item" onClick={()=>editField(target,key)}><span>{fieldNames[key]}</span><strong>{value}</strong><ChevronRight size={15}/></button>)}</div>
@@ -499,20 +712,30 @@ export default function App() {
               </div>
               {loading&&<div className="loading-list" aria-live="polite"><div className="spinner"/> 正在逐项核对政策条件…</div>}
               {error&&<div className="error-state" role="alert"><CircleHelp size={28}/><h2>暂时无法获取结果</h2><p>{error}</p><button className="primary" onClick={runMatch}>重试 <RotateCcw size={17}/></button></div>}
-              {!loading&&!error&&results.length>0&&<div className="l3-results"><ResultList results={results} onDetail={(r)=>navigate('/policy-detail/'+encodeURIComponent(r.id))}/></div>}
+              {!loading&&!error&&results.length>0&&<div className="l3-results"><ResultList results={results} onDetail={(r)=>navigate('/policy-detail/'+encodeURIComponent(r.id))} collapsible/></div>}
               {!loading&&!error&&results.length===0&&<p className="exp-hint">还没有可展示的结果；点击「重新核对」获取。</p>}
               <div className="bot-hint-line">
                 <Sparkles size={16} aria-hidden="true"/>
                 <p>结果看不懂？问右下角 <b>AI 助手</b>：「这个结果是什么意思、下一步做什么」。</p>
               </div>
               {fieldError&&<p className="inline-error" role="alert">{fieldError}</p>}
-              <div className="form-actions">
+            </>}
+            </div>
+            {/* 底部操作条：固定在弹窗底部，不随内容滚动——上一关 / 主操作 / 关闭提示首屏可见 */}
+            <div className="level-modal-foot">
+              {level===1&&<div className="form-actions">
+                {level>1&&<button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>}
+                <button className="primary" onClick={finishLevel1}>{l1Done?'完成第 1 关，去填写个人情况':'选择目标后继续'} <ArrowRight size={18}/></button>
+              </div>}
+              {level===2&&<div className="form-actions">
                 <button className="text-button" onClick={prevLevel}><ArrowLeft size={17}/> 上一关</button>
+                <button className="primary" onClick={finishLevel2}>{l2Done?'完成第 2 关，核对匹配结果':'填写完成后继续'} <ArrowRight size={18}/></button>
+              </div>}
+              {level===3&&<div className="form-actions">
                 {!confirmed
                   ? <button className="primary" onClick={confirmReview} disabled={loading||error||!results.length}>{loading?'核对中…':'完成核对 ✓'}</button>
                   : <><span className="l3-done-note" role="status">✓ 已完成核对（流程完成，不代表符合政策或获批）</span><button className="primary" onClick={()=>navigate('/service')}>查看匹配结果 <ArrowRight size={18}/></button></>}
-              </div>
-            </>}
+              </div>}
             </div>
           </div>
         </div>}
@@ -528,21 +751,38 @@ export default function App() {
     {view==='detail'&&<ChunkBoundary><Suspense fallback={<main className="policy-page"><p className="detail-reason">正在打开详情…</p></main>}><PolicyDetail policyId={route.id} profile={profile} onSupplement={()=>editField('work','jobOffer')} onEdit={()=>openQuiz(3)} onNavigate={navigate}/></Suspense></ChunkBoundary>}
 
     {/* 全局浮动 AI 问答：默认收起，跨页面保留对话 */}
-    <FloatingChat view={view} open={chatOpen} setOpen={setChatOpen} onDescribe={runDescribe}/>
+    <FloatingChat key={chatEpoch} view={view} open={chatOpen} setOpen={setChatOpen} onDescribe={runDescribe}/>
+
+    {/* 清除记录确认：先删服务端，再清本机 */}
+    {privacyOpen&&<div className="level-overlay privacy-overlay" onClick={e=>{if(e.target===e.currentTarget&&!clearing)setPrivacyOpen(false)}}>
+      <div className="privacy-modal" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">清除我的记录</h2>
+        <p>将删除服务端保存的问卷答案、匹配结果、待办与提醒，并清除本机保存的个人资料和 AI 对话。</p>
+        <p className="privacy-keep">此操作不可恢复；AI 助手的位置与提示设置会保留。</p>
+        {clearMsg&&<p className="privacy-warn" role="alert">{clearMsg}</p>}
+        <div className="confirm-actions">
+          <button className="danger" disabled={clearing} onClick={clearRecords}>{clearing?'正在清除…':'确认清除'}</button>
+          <button disabled={clearing} onClick={()=>setPrivacyOpen(false)}>先不清</button>
+        </div>
+      </div>
+    </div>}
   </>;
 }
 
 function YesNoSlot(label,key,update,profile,h,help,options){return <YesNo label={label} value={profile[key]} onChange={v=>update(key,v)} help={help} highlight={h(key)} options={options} df={key}/>;}
 
-/* 结果卡片列表（第三关与匹配结果页共用一套数据结构：服务端 computePlan 四态核对） */
-function ResultList({results,onDetail,children}) {
+/* 结果卡片列表（第三关与匹配结果页共用一套数据结构：服务端 computePlan 四态核对）
+   collapsible=true（弹窗内）：默认只显示前 3 条 + 「展开全部」，避免弹窗内容静默依赖滚动 */
+function ResultList({results,onDetail,children,collapsible=false}) {
+  const [showAll,setShowAll]=useState(!collapsible);
   const good=results.filter(r=>r.status!=='ineligible');const other=results.filter(r=>r.status==='ineligible');
   if(!good.length)return <div className="no-match"><div className="no-match-icon"><CircleHelp size={28}/></div><h2>暂时没有合适的路径</h2><p>当前收录的政策中，已填写的条件未形成初步符合或待确认结果。你可以修改资料，或查看下方逐项原因。</p><div className="no-match-list">{other.map(r=><PolicyCard key={r.id} result={r} onClick={()=>onDetail(r)}/>)}</div>{children}</div>;
-  return <><div className="result-toolbar"><div><strong>{good.length} 条值得进一步查看</strong><span>按与你目标的相关性及条件状态排列</span></div></div><div className="result-list">{good.map((r,i)=><PolicyCard key={r.id} result={r} index={i} onClick={()=>onDetail(r)}/>)}</div>{other.length>0&&<details className="other-results"><summary>查看暂不符合的政策 <span>{other.length}</span><ChevronDown size={18}/></summary><div className="result-list">{other.map(r=><PolicyCard key={r.id} result={r} onClick={()=>onDetail(r)}/>)}</div></details>}{children}</>;
+  const shownGood=(collapsible&&!showAll)?good.slice(0,3):good;
+  return <><div className="result-toolbar"><div><strong>{good.length} 条值得进一步查看</strong></div></div><div className="result-list">{shownGood.map((r,i)=><PolicyCard key={r.id} result={r} index={i} onClick={()=>onDetail(r)}/>)}</div>{collapsible&&good.length>3&&<button className="text-button l3-toggle" onClick={()=>setShowAll(a=>!a)} aria-expanded={showAll}>{showAll?'收起结果':<>展开全部 {good.length} 条结果 <ChevronDown size={16}/></>}</button>}{other.length>0&&<details className="other-results"><summary>查看暂不符合的政策 <span>{other.length}</span><ChevronDown size={18}/></summary><div className="result-list">{other.map(r=><PolicyCard key={r.id} result={r} onClick={()=>onDetail(r)}/>)}</div></details>}{children}</>;
 }
 
 function PolicyCard({result,onClick,index=0}) {
-  return <button className="policy-card" onClick={onClick} onPointerEnter={prefetchDetail} onFocus={prefetchDetail} style={{animationDelay:`${index*70}ms`}}><div className="policy-card-main"><span className="policy-category">{result.category}</span><h3>{result.name}</h3><p>{result.reason}</p></div><div className="policy-card-side"><span className={`status ${result.status}`}><i>{statusIcon[result.status]}</i>{statusText[result.status]}</span><span className="detail-link">查看详情 <ArrowRight size={17}/></span></div></button>;
+  return <button className="policy-card" onClick={onClick} onPointerEnter={prefetchDetail} onFocus={prefetchDetail} style={{animationDelay:`${index*70}ms`}}><div className="policy-card-main"><span className="policy-category">{result.category}</span><h3>{result.name}</h3>{result.reason&&<p>{result.reason}</p>}</div><div className="policy-card-side"><span className={`status ${result.status}`}><i>{statusIcon[result.status]}</i>{statusText[result.status]}</span><span className="detail-link">查看详情 <ArrowRight size={17}/></span></div></button>;
 }
 
 /* 分包加载失败时给出可点的恢复入口 */

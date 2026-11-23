@@ -10,7 +10,10 @@ const work = { goals: ['work'], residency: 'mainland', nationality: 'CN', educat
 test('student with admission and pending financial proof needs info', () => {
   const p = { goals: ['study'], nationality: 'CN', admissionOffer: 'yes', eligibleCourse: 'yes', sponsor: 'yes', financialProof: 'unknown' };
   assert.equal(find(p, 'study').status, 'needs_info');
-  assert.equal(find(p, 'study').checks.find((c) => c.label === '可提供经济能力证明').status, 'unknown');
+  /* checks 下发给详情页「条件逐项对照」，gate 字段不下发 */
+  const studyChecks = find(p, 'study').checks;
+  assert.equal(studyChecks.find((c) => c.label === '可提供经济能力证明').status, 'unknown');
+  assert.ok(studyChecks.every((c) => c.gate === undefined));
   /* 未获录取不判死路：无录取时走前置任务，而不是 ineligible */
   const noAdmission = { ...p, admissionOffer: 'no' };
   assert.equal(find(noAdmission, 'study').status, 'prerequisite');
@@ -21,7 +24,7 @@ test('mainland employment: with offer ready, without offer prerequisite', () => 
   assert.equal(find(work, 'asmtp').status, 'ready');
   const noOffer = find({ ...work, jobOffer: 'no' }, 'asmtp');
   assert.equal(noOffer.status, 'prerequisite');
-  assert.equal(noOffer.checks.find((c) => c.label === '已有香港聘用通知').gate, undefined); /* gate 不下发给前端详情 */
+  assert.equal(noOffer.checks.find((c) => c.label === '已有香港聘用通知').gate, undefined); /* gate 不下发给前端 */
   /* 非内地居民走 GEP；ASMTP 不在候选中；居民身份未答 → needs_info（区分 GEP／ASMTP 路径） */
   assert.equal(find({ ...work, residency: 'nonmainland' }, 'asmtp'), undefined);
   assert.equal(find({ ...work, residency: 'nonmainland' }, 'gep').status, 'ready');
@@ -61,13 +64,17 @@ test('TTPS B ready; C pending on annual quota', () => {
   assert.equal(find(a, 'ttps').status, 'ready');
 });
 
-test('permit todos derive for mainland residents with selected goals (na = not applicable)', () => {
-  /* 通行证待办：内地居民任选目标后按证件核对答案生成；'na'＝不适用 */
-  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), true);
-  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no' }).includes('permit-endorsement'), true);
-  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'na' }).includes('permit-apply'), false);
-  assert.equal(todos({ goals: ['work'], residency: 'nonmainland', permitHeld: 'no' }).includes('permit-apply'), false);
-  assert.equal(todos({ goals: [], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), false);
+test('permit todos derive only when opted in (permitPlan=add) or legacy permit goal', () => {
+  /* 2026-11-21 起不再按居民身份自动生成：用户在第 2 关选择「加入我的计划」才生成 */
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no', permitPlan: 'add' }).includes('permit-apply'), true);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), false);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no', permitPlan: 'add' }).includes('permit-endorsement'), true);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'yes', permitEndorsement: 'no' }).includes('permit-endorsement'), false);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no', permitPlan: 'skip' }).includes('permit-apply'), false);
+  assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'na', permitPlan: 'add' }).includes('permit-apply'), false);
+  assert.equal(todos({ goals: [], residency: 'mainland', permitHeld: 'no', permitPlan: 'add' }).includes('permit-apply'), false);
+  /* 旧会话兼容：曾把办证选作目标的用户，待办照旧生成 */
+  assert.equal(todos({ goals: ['permit'], residency: 'mainland', permitHeld: 'no' }).includes('permit-apply'), true);
 });
 
 test('permit is a first-class goal: goal result + todos, no duplicate permit todos', () => {

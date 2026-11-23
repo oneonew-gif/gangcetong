@@ -58,21 +58,85 @@ function withPlanData(sessionId, fn) {
   return { result, created };
 }
 
+/* 截止日期统一按服务器本地日期（YYYY-MM-DD）比较，与前端 localToday 同口径 */
+function localToday() {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+
+/* 任务状态派生（2026-11-22 确认口径，服务端单一来源，前端只渲染不重算）：
+   done  已完成
+   late  已逾期（未完成且截止日期已过）
+   doing 进行中（下一步任务 = 逾期最早 → 有截止最早 → 第一个未完成）
+   todo  待开始（其余未完成）
+   图例口径：进行中 = doing + late（逾期事项正是要立刻推进的），待开始 = 其余未完成 */
+function withStatuses(planData) {
+  const today = localToday();
+  const byDue = (a, b) => String(a.due).localeCompare(String(b.due));
+  const open = planData.checklist.filter((t) => !t.done);
+  const overdue = open.filter((t) => t.due && t.due < today).sort(byDue);
+  const withDue = open.filter((t) => t.due).sort(byDue);
+  const next = overdue[0] || withDue[0] || open[0] || null;
+  let done = 0;
+  let active = 0;
+  const checklist = planData.checklist.map((t) => {
+    let status;
+    if (t.done) status = 'done';
+    else if (t.due && t.due < today) status = 'late';
+    else if (next && t.id === next.id) status = 'doing';
+    else status = 'todo';
+    if (status === 'done') done += 1;
+    if (status === 'doing' || status === 'late') active += 1;
+    return { ...t, status };
+  });
+  return {
+    checklist,
+    progress: { total: planData.checklist.length, done, doing: active, todo: planData.checklist.length - done - active },
+    nextTaskId: next?.id || null
+  };
+}
+
 function publicState(planData) {
   const { tokens, ...email } = planData.email;
-  const done = planData.checklist.filter((t) => t.done).length;
+  const { checklist, progress, nextTaskId } = withStatuses(planData);
   return {
-    checklist: planData.checklist,
+    checklist,
     confirmations: planData.confirmations.filter((c) => c.status === 'pending'),
     timeline: planData.timeline,
     email,
-    progress: { total: planData.checklist.length, done },
+    progress,
+    nextTaskId,
     gmailConfigured: gmailConfig().configured
   };
 }
 
 function sanitizeTitle(v, max = 120) { return String(v || '').trim().slice(0, max); }
 function sanitizeDue(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : ''; }
+
+/* 把派生待办按「待办 id」并入准备清单（问卷追问「加入我的计划」即时落地用）。
+   同名去重；source.key 记录来源待办 id，待办不再派生时（例如改选「暂不需要」）一并清掉 */
+export function syncTodosToChecklist(session, todos) {
+  if (!session.planData || typeof session.planData !== 'object') session.planData = defaultPlanData();
+  const p = session.planData;
+  if (!Array.isArray(p.checklist)) p.checklist = [];
+  if (!Array.isArray(p.timeline)) p.timeline = [];
+  const list = todos || [];
+  const ids = new Set(list.map((t) => t.id));
+  const before = p.checklist.length;
+  p.checklist = p.checklist.filter((c) => !c.source?.key || ids.has(c.source.key));
+  const pruned = before - p.checklist.length;
+  let added = 0;
+  for (const t of list) {
+    const title = sanitizeTitle(t.title);
+    if (!title) continue;
+    if (p.checklist.some((c) => c.title === title || c.source?.key === t.id)) continue;
+    /* desc：来自待办模板的说明文字，供「下一步」横条副文案使用 */
+    p.checklist.push({ id: uid(), title, desc: sanitizeTitle(t.detail || '', 160), done: Boolean(t.done), doneAt: t.doneAt || null, due: '', createdAt: nowIso(), updatedAt: nowIso(), source: { manual: false, label: '来自匹配结果', key: t.id } });
+    pushTimeline(p, { text: `从匹配结果加入待办「${title}」` });
+    added += 1;
+  }
+  return { added, pruned };
+}
 
 function pushTimeline(planData, entry) {
   planData.timeline.unshift({ id: uid(), at: nowIso(), ...entry });
@@ -99,7 +163,7 @@ function applyConfirmation(planData, confirmation, edits = {}) {
       existing.updatedAt = nowIso();
       pushTimeline(planData, { text: `更新待办「${existing.title}」${due ? `，新截止 ${due}` : ''}`, mailId: confirmation.mailId, mailLabel: confirmation.mailLabel, demo: confirmation.demo, confirmationId: confirmation.id });
     } else {
-      const item = { id: uid(), title, done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source: confirmation.demo ? { demo: true, label: confirmation.mailLabel } : { mailId: confirmation.mailId, label: confirmation.mailLabel } };
+      const item = { id: uid(), title, desc: '', done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source: confirmation.demo ? { demo: true, label: confirmation.mailLabel } : { mailId: confirmation.mailId, label: confirmation.mailLabel } };
       planData.checklist.push(item);
       applied = { type: 'add', itemId: item.id };
       pushTimeline(planData, { text: `新增待办「${title}」${due ? `，截止 ${due}` : ''}`, mailId: confirmation.mailId, mailLabel: confirmation.mailLabel, demo: confirmation.demo, confirmationId: confirmation.id });
@@ -216,8 +280,14 @@ export function registerPlanRoutes(app) {
   app.get('/api/plan/state', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const sid = requireSession(req, res); if (!sid) return;
-    const { result } = withPlanData(sid, (p) => p);
-    res.json(publicState(result));
+    /* profileReady：是否已完成三步匹配（资料保存过且选过目标）。计划页据此决定是否弹「还没完成三步匹配」 */
+    /* goals：用户已选的来港路径，仅供概览区展示（只读新增字段，不影响原有逻辑） */
+    const { result } = withPlanData(sid, (p, session) => ({
+      ...publicState(p),
+      profileReady: Array.isArray(session.profile?.goals) && session.profile.goals.length > 0,
+      goals: Array.isArray(session.profile?.goals) ? session.profile.goals : []
+    }));
+    res.json(result);
   });
 
   app.post('/api/plan/items', (req, res) => {
@@ -233,7 +303,7 @@ export function registerPlanRoutes(app) {
       /* 同名任务去重：重复点击「加入我的计划」不会生成重复任务 */
       const existing = p.checklist.find((t) => t.title === title);
       if (existing) return { existed: true, item: existing };
-      const item = { id: uid(), title, done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source };
+      const item = { id: uid(), title, desc: '', done: false, doneAt: null, due, createdAt: nowIso(), updatedAt: nowIso(), source };
       p.checklist.push(item);
       pushTimeline(p, { text: `${source.manual ? '手动添加' : '从匹配结果加入'}待办「${title}」${due ? `，截止 ${due}` : ''}` });
       return { existed: false, item };

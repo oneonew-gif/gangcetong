@@ -9,11 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { computePlan, deriveTodos, matchPolicies } from './rules.js';
 import { policies, verifiedOn, version as policyVersion } from './policies.js';
 import { searchExperiences } from './zhihu.js';
+import { getExperiencesForPolicy, experiencesVersion } from './experiences.js';
 import { goals, goalMap, guides, studentVisaKit } from './content.js';
 import { loadSession, saveSession, deleteSession, redactProfile } from './store.js';
 import { llmStatus, chatStream, LlmUnavailable } from './llm.js';
 import { reminderStatus, normalizeReminder } from './reminders.js';
-import { registerPlanRoutes } from './plan.js';
+import { registerPlanRoutes, syncTodosToChecklist } from './plan.js';
 
 const distDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -86,13 +87,40 @@ function sanitizeProfile(input) {
   const out = {};
   const allowedGoals = VALID_GOALS();
   out.goals = Array.isArray(input.goals) ? [...new Set(input.goals.filter((g) => allowedGoals.includes(g)))].slice(0, 5) : [];
-  const strFields = ['intent','age','location','residency','nationality','nationalityGroup','hkStatus','education','nonLocalStudent','hkAccredited','courseYear','graduationDate','jobOffer','jobRelevant','jobDegreeLevel','marketSalary','localTalentGap','experienceYears','eligibleUniversity','recentBachelor','hkBachelor','income','admissionOffer','eligibleCourse','sponsor','financialProof','permitHeld','permitEndorsement','travelFirstVisit','travelDays'];
+  const strFields = ['intent','age','location','residency','nationality','nationalityGroup','hkStatus','education','nonLocalStudent','hkAccredited','courseYear','graduationDate','jobOffer','jobRelevant','jobDegreeLevel','marketSalary','localTalentGap','experienceYears','eligibleUniversity','recentBachelor','hkBachelor','income','admissionOffer','eligibleCourse','sponsor','financialProof','permitHeld','permitEndorsement','permitPlan','travelFirstVisit','travelDays'];
   for (const key of strFields) {
     if (input[key] === undefined || input[key] === null) continue;
     out[key] = String(input[key]).slice(0, 40);
   }
   if (input.exploreTalent !== undefined) out.exploreTalent = input.exploreTalent === true || input.exploreTalent === 'yes';
   return out;
+}
+
+/* 历史 session 的 plan 是保存时的快照：在这里做两件事 ——
+   1. 补齐政策库新增字段（如一句话适用范围 blurb），老用户不用重填问卷；
+   2. 补齐 checks（详情页「条件逐项对照」用；快照缺该项时按当前档案重算） */
+function hydratePlan(plan, profile) {
+  if (!plan || typeof plan !== 'object') return plan;
+  /* 历史 session 的 plan 是快照：policies 补 blurb；快照若缺 checks（判断依据一度下线）则按当前档案重算补齐，
+     供详情页「条件逐项对照」使用；goals 的 checks 无展示用途，继续剥掉 */
+  const recompute = profile ? matchPolicies(profile) : null;
+  const stripGoals = (list) => Array.isArray(list) ? list.map(({ checks, ...rest }) => rest) : list;
+  const hydratePolicies = (list) => Array.isArray(list)
+    ? list.map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        let np = !p.blurb ? { ...p, blurb: policies.find((x) => x.id === p.id)?.blurb } : p;
+        if (!Array.isArray(np.checks)) {
+          const m = recompute?.find((x) => x.id === np.id);
+          if (m) np = { ...np, checks: (m.checks || []).map(({ gate, ...c }) => c) };
+        }
+        return np;
+      })
+    : list;
+  return {
+    ...plan,
+    goals: stripGoals(plan.goals),
+    policies: hydratePolicies(plan.policies)
+  };
 }
 
 function buildMemory(session) {
@@ -102,7 +130,7 @@ function buildMemory(session) {
     goals: Array.isArray(session.goals) ? session.goals : [],
     profile: session.profile && typeof session.profile === 'object' ? session.profile : {},
     todos: Array.isArray(session.todos) ? session.todos : [],
-    plan: session.plan && typeof session.plan === 'object' ? session.plan : null,
+    plan: session.plan && typeof session.plan === 'object' ? hydratePlan(session.plan, session.profile && Object.keys(session.profile).length ? session.profile : null) : null,
     reminder: session.reminder && typeof session.reminder === 'object' ? session.reminder : null,
     savedAt: session.savedAt || null
   };
@@ -206,7 +234,7 @@ export function createApp({ serveStatic = true } = {}) {
   app.post('/api/match', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const results = matchPolicies(req.body?.profile).map((r) => ({
-      id: r.id, name: r.name, short: r.short, category: r.category, status: r.status,
+      id: r.id, name: r.name, short: r.short, category: r.category, blurb: r.blurb, status: r.status,
       reason: r.reason, route: r.route, checks: (r.checks || []).map(({ gate, ...c }) => c), verifiedOn: r.verifiedOn, rank: r.rank
     }));
     res.json({ version: policyVersion, results });
@@ -275,11 +303,22 @@ export function createApp({ serveStatic = true } = {}) {
   app.post('/api/todos/recompute', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const sid = requireSession(req, res); if (!sid) return;
-    const session = loadSession(sid);
-    if (!session) return res.status(404).json({ error: '会话不存在，请先提交问卷' });
+    /* 问卷追问 / 结果页状态条共用：允许显式写入证件相关字段，其余字段一律不从这里改。
+       首次使用（还没保存过资料）时自建空会话，否则点击「加入我的计划」会因 404 白丢选择 */
+    const session = loadSession(sid) || { profile: {}, todos: [], savedAt: null };
+    const patch = req.body?.profilePatch || {};
+    const next = { ...session.profile };
+    if (Array.isArray(patch.goals)) next.goals = patch.goals.filter((g) => ['study', 'stay', 'work', 'permit'].includes(g));
+    if (['mainland', 'nonmainland', 'unknown'].includes(patch.residency)) next.residency = patch.residency;
+    if (['yes', 'no', 'na'].includes(patch.permitHeld)) next.permitHeld = patch.permitHeld;
+    if (['yes', 'no'].includes(patch.permitEndorsement)) next.permitEndorsement = patch.permitEndorsement;
+    if (patch.permitPlan === 'add' || patch.permitPlan === 'skip') next.permitPlan = patch.permitPlan;
+    session.profile = next;
     const derived = deriveTodos(session.profile);
     session.todos = mergeTodos(derived, session.todos);
     session.plan = computePlan(session.profile);
+    /* 问卷追问「加入我的计划」：同一请求内把派生待办并入计划清单，切换为「暂不需要」时清掉之前并入的 */
+    if (req.body?.syncPlan === true) syncTodosToChecklist(session, session.todos);
     saveSession(sid, session);
     res.json({ todos: session.todos, plan: session.plan });
   });
@@ -373,10 +412,15 @@ export function createApp({ serveStatic = true } = {}) {
           if (match) system += ` 规则结论：${statusLabel(match.status)}（${match.route}）。逐项条件：${JSON.stringify((match.checks || []).slice(0, 12).map((c) => ({ label: c.label, status: c.status })))}。`;
         }
       } else {
-        /* 经验追问：服务端重新检索知乎（缓存 6h），不透传个人画像 */
+        /* 经验追问：服务端重新检索知乎（缓存 6h），不透传个人画像。
+           intent 优先取旧字段，缺失时从 goals 推导（表单只写 goals），保证检索词带目的限定 */
         sid = requireSession(req, res); if (!sid) return;
         session = loadSession(sid);
-        const intent = ['study','stay','work'].includes(session?.profile?.intent) ? session.profile.intent : '';
+        const sp = session?.profile || {};
+        const spGoals = Array.isArray(sp.goals) ? sp.goals : [];
+        const intent = ['study', 'stay', 'work'].includes(sp.intent)
+          ? sp.intent
+          : spGoals.find((g) => g === 'study' || g === 'stay' || g === 'work') || '';
         try {
           const { results } = await searchExperiences(policy, { intent });
           const context = results.slice(0, 10).map((item, i) => `${i + 1}. ${item.title}\n摘要：${item.excerpt || '（无摘要）'}\n链接：${item.url}`).join('\n\n');
@@ -432,6 +476,37 @@ export function createApp({ serveStatic = true } = {}) {
       const reason = ['not_configured', 'zhihu_auth', 'zhihu_rate_limited', 'zhihu_error', 'timeout', 'network'].includes(error?.code) ? error.code : 'zhihu_error';
       res.json({ available: false, reason });
     }
+  });
+
+  /* 真实路径验证：结构化相似经验（5 层模型）+ 知乎原帖链接补充。
+     结构化经验在服务端本地匹配，不向外部发送个人资料；知乎部分仍只传粗粒度 intent。 */
+  app.post('/api/experiences', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const policyId = String(req.body?.policyId || '');
+    const policy = policies.find((p) => p.id === policyId);
+    if (!policy) return res.status(400).json({ error: '未知的政策' });
+    const profile = req.body?.profile || {};
+    const { matchedDimensions, experiences: list, totalCount, sampleNote } = getExperiencesForPolicy(policyId, profile);
+    /* 知乎原帖链接补充：配置了密钥才请求；失败不影响结构化经验返回 */
+    let zhihu = { available: false, reason: 'not_configured', query: '', results: [] };
+    const coarse = { intent: ['study', 'stay', 'work'].includes(profile.intent) ? profile.intent : '' };
+    try {
+      const { query, results, cached } = await searchExperiences(policy, coarse);
+      zhihu = { available: true, cached, query, results: results.slice(0, 10) };
+    } catch (error) {
+      const reason = ['not_configured', 'zhihu_auth', 'zhihu_rate_limited', 'zhihu_error', 'timeout', 'network'].includes(error?.code) ? error.code : 'zhihu_error';
+      zhihu = { available: false, reason, query: '', results: [] };
+    }
+    res.json({
+      available: true,
+      version: experiencesVersion,
+      verifiedOn,
+      matchedDimensions,
+      experiences: list,
+      totalCount,
+      sampleNote,
+      zhihu
+    });
   });
 
   /* ----- 我的计划 + 邮箱辅助推进（统一进度系统；详情页只留入口） ----- */

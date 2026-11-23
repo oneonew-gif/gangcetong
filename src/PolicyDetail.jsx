@@ -191,6 +191,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
   }
 
   const view = policy ? { ...policy, ...result } : result;
+  const checks = Array.isArray(result.checks) ? result.checks : [];
   const aiHint = aiState === 'ready' ? '' : aiState === 'checking' ? '正在连接 AI…' : '聊天暂不可用（未配置 AI 模型）。';
   const visibleItems = expItems.slice(0, EXP_PREVIEW_COUNT);
   const extraItems = expItems.slice(EXP_PREVIEW_COUNT);
@@ -215,7 +216,7 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
     <button className="page-back" onClick={back}><ArrowLeft size={16}/> 返回上一步</button>
     <div className="policy-head">
       <span className={`status ${result.status}`}><i>{statusIcon[result.status]}</i>{statusText[result.status]}</span>
-      <h2>{view.name}</h2>
+      <h1>{view.name}</h1>
       <p className="detail-reason">{result.reason}</p>
       <div className="detail-route">当前核对路径 <strong>{result.route}</strong></div>
       {onNavigate && <button className="supplement-button" onClick={() => onNavigate('/plan')}>在我的计划中跟进这项申请（邮箱辅助推进 + 准备清单）<ArrowRight size={17}/></button>}
@@ -224,19 +225,19 @@ export default function PolicyDetail({ result: resultProp, policyId, profile, on
 
     <div className="detail-grid">
     <section className="detail-section">
-      <div className="section-heading"><h3>条件逐项对照</h3><button onClick={onEdit}>修改资料 <ChevronRight size={16}/></button></div>
-      <div className="check-list">{result.checks.map((check, i) => <div className="check-row" key={`${check.label}-${i}`}><span className={`check-symbol ${check.status}`}>{check.status === 'met' ? '✓' : check.status === 'unmet' ? '×' : '?'}</span><div><strong>{check.label}</strong><small>{check.detail}</small></div><span className={`check-state ${check.status}`}>{checkText[check.status]}</span></div>)}</div>
+      <div className="section-heading"><h2>条件逐项对照</h2><button onClick={onEdit}>修改资料 <ChevronRight size={16}/></button></div>
+      <div className="check-list">{checks.map((check, i) => <div className="check-row" key={`${check.label}-${i}`}><span className={`check-symbol ${check.status}`}>{check.status === 'met' ? '✓' : check.status === 'unmet' ? '×' : '?'}</span><div><strong>{check.label}</strong><small>{check.detail}</small></div><span className={`check-state ${check.status}`}>{checkText[check.status]}</span></div>)}</div>
       <p className="source-section">政策来源：<a href={view.source} target="_blank" rel="noopener noreferrer">入境事务处官方页面</a><span> · 核对日期 {result.verifiedOn}</span></p>
     </section>
 
     <section className="detail-section exp-section">
-      <div className="section-heading"><h3>相关经验（知乎）</h3></div>
+      <div className="section-heading"><h2>相关经验（知乎）</h2></div>
       {expBody}
     </section>
     </div>
 
     <section className="detail-section ai-section">
-      <div className="ai-heading"><Sparkles size={19}/><h3>你想了解什么</h3></div>
+      <div className="ai-heading"><Sparkles size={19}/><h2>你想了解什么</h2></div>
       {aiState === 'ready' ? <>
         <div className="ai-chip-group"><span>关于经验</span><div className="exp-chips">{EXP_FOLLOWUPS.map(q => <button key={q} onClick={() => askExperience(q)} disabled={expAsking || asking}>{q}</button>)}</div></div>
         <div className="ai-chip-group"><span>关于政策</span><div className="exp-chips">{POLICY_FOLLOWUPS.map(q => <button key={q} onClick={() => ask(q)} disabled={asking || expAsking}>{q}</button>)}</div></div>

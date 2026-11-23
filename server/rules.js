@@ -162,7 +162,7 @@ function policyResult(id, p) {
   else if (result.status === 'ineligible') reason = `${result.route}：你填写的「${um?.label}」暂未符合这一路径。`;
   else {
     const reasons = {
-      study: '你已填写录取、课程、保证人及经济证明情况，可按待办顺序推进。',
+      /* study 的「你已填写…可按待办顺序推进」已于 2026-11-22 按需求移除：不输出该行 */
       iang: result.route === '应届毕业生' ? '你已毕业且仍在六个月内，这一路径申请时无需先有聘用。' : '你已毕业超过六个月，并填写了聘用及薪酬情况。',
       gep: '你已有香港聘用通知，且填写的职位与个人背景相符。',
       asmtp: '你属于内地中国居民，且已有香港聘用通知。',
@@ -221,9 +221,10 @@ export function computePlan(profile) {
   policyResults.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.rank - b.rank);
 
   const todos = deriveTodos(p);
+  /* checks 下发给详情页「条件逐项对照」；gate 字段不外发（服务端内部派生待办用） */
   return {
-    goals: goalResults,
-    policies: policyResults.map(({ rank, ...rest }) => ({ ...rest, checks: (rest.checks || []).map(({ gate, ...c }) => c) })),
+    goals: goalResults.map(({ checks, ...g }) => g),
+    policies: policyResults.map(({ rank, checks, ...rest }) => ({ ...rest, checks: (checks || []).map(({ gate, ...c }) => c) })),
     todos,
     computedAt: new Date().toISOString(),
     verifiedOn
@@ -243,8 +244,9 @@ export function deriveTodos(p) {
       if (show) out.push({ id: t.id, goal: goalId, order: t.order, title: t.title, detail: t.detail, done: false, doneAt: null });
     }
   }
-  /* 证件待办：「办理港澳通行证及签注」为目标，或内地居民任选目标后按问卷 permitHeld 答案生成（'na'＝不适用） */
-  if (goals.length && (goals.includes('permit') || p.residency === 'mainland') && p.permitHeld !== 'na') {
+  /* 证件待办（2026-11-21 确认）：不再按居民身份自动生成，改为按用户在第 2 关
+     「要不要加入我的计划」的选择（permitPlan='add'）生成；旧会话把办证选作目标的仍保留 */
+  if (goals.length && (goals.includes('permit') || p.permitPlan === 'add') && p.permitHeld !== 'na') {
     for (const t of todoTemplates.permit || []) {
       let show = false;
       try { show = t.when(p); } catch { show = false; }

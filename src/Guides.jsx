@@ -24,11 +24,11 @@ export default function GuidesPage({ onNavigate }) {
 
   return <main className="policy-page guides-page">
     <button className="page-back" onClick={() => (onNavigate ? onNavigate('/') : window.history.back())}><ArrowLeft size={16}/> 返回</button>
-    <h2 className="guides-title">来港生活与旅行指南</h2>
+    <h1 className="guides-title">来港生活与旅行指南</h1>
     <p className="detail-reason">全部内容来自官方来源并标注核对日期；不编造营业时间、票价或实时信息。</p>
 
     <section id="id-card" className="detail-section guide-section">
-      <h3>{guides.idCard.title}</h3>
+      <h2>{guides.idCard.title}</h2>
       <p className="guide-intro">{guides.idCard.intro}</p>
       <div className="guide-cols">
         <div><strong>适用时机</strong><ul>{guides.idCard.timing.map((t, i) => <li key={i}>{t}</li>)}</ul></div>
@@ -48,7 +48,7 @@ export default function GuidesPage({ onNavigate }) {
     </section>
 
     <section id="transport" className="detail-section guide-section">
-      <h3>{guides.transport.title}</h3>
+      <h2>{guides.transport.title}</h2>
       <p className="guide-intro">{guides.transport.intro}</p>
       <div className="guide-cols">
         {guides.transport.routes.map((r, i) => <div key={i}><strong>{r.name}</strong><p>{r.desc}</p><a className="map-link" href={r.source.url} target="_blank" rel="noopener noreferrer">{r.source.name}<ExternalLink size={11}/></a></div>)}
@@ -58,7 +58,7 @@ export default function GuidesPage({ onNavigate }) {
     </section>
 
     <section id="permit" className="detail-section guide-section">
-      <h3>{guides.permitInfo.title}</h3>
+      <h2>{guides.permitInfo.title}</h2>
       <p className="guide-intro">{guides.permitInfo.intro}</p>
       <ul className="guide-notes">{guides.permitInfo.entry.map((e, i) => <li key={i}><a href={e.url} target="_blank" rel="noopener noreferrer">{e.name}</a></li>)}</ul>
       <ul className="guide-notes">{guides.permitInfo.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
@@ -66,7 +66,7 @@ export default function GuidesPage({ onNavigate }) {
     </section>
 
     <section id="travel" className="detail-section guide-section">
-      <h3>{guides.travel.title}</h3>
+      <h2>{guides.travel.title}</h2>
       <p className="guide-intro">{guides.travel.intro}</p>
       <div className="guide-cols">
         <div><strong>入境准备</strong><ul>{guides.travel.prep.map((t, i) => <li key={i}>{t}</li>)}</ul></div>
@@ -76,7 +76,7 @@ export default function GuidesPage({ onNavigate }) {
     </section>
 
     <section id="student-kit" className="detail-section guide-section">
-      <h3>学生签证 · 材料清单与准备模板</h3>
+      <h2>学生签证 · 材料清单与准备模板</h2>
       <strong className="guide-sub">材料清单</strong>
       <div className="map-chips">{studentVisaKit.materials.map((m, i) => <span key={i}>{m}</span>)}</div>
       {studentVisaKit.templates.map(t => <div key={t.id} className="tpl-box">

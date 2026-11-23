@@ -110,6 +110,11 @@ for (const [code] of EXTRA) groupByCode.set(code, 'unknown');
 export const nationalities = RAW.map(([code, zh, en]) => ({ code, zh, en, group: groupByCode.get(code) }));
 export const nationalityExtras = EXTRA.map(([code, zh, en]) => ({ code, zh, en, group: 'unknown' }));
 
+/* 下拉置顶的常用地区（2026-11-22）：无分组标题直接排在最上面，全量区不再重复这四条 */
+export const PINNED_NATIONALITY_CODES = ['CN', 'HK', 'MO', 'TW'];
+export const pinnedNationalities = PINNED_NATIONALITY_CODES.map((c) => nationalities.find((n) => n.code === c));
+export const nationalitiesRest = nationalities.filter((n) => !PINNED_NATIONALITY_CODES.includes(n.code));
+
 const labelByCode = new Map([...nationalities, ...nationalityExtras].map((n) => [n.code, n]));
 
 /* 兼容：优先用新字段的两位代码；旧会话只填了 nationalityGroup 时按原值回退 */
