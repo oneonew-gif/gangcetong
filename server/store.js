@@ -51,6 +51,16 @@ export function sessionExists(sessionId) {
   try { return fs.statSync(sessionPath(sessionId)).isFile(); } catch { return false; }
 }
 
+export function listSessionIds() {
+  try {
+    return fs.readdirSync(sessionsDir).filter(file => file.endsWith('.json'))
+      .map(file => file.slice(0, -5)).filter(id => SESSION_ID_RE.test(id));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 /* 日志脱敏：任何日志输出都走这里，避免完整个人资料进入日志 */
 export function redactProfile(profile = {}) {
   const keys = Object.keys(profile || {});

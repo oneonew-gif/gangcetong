@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const DIST = path.resolve('dist');
+const DIST = path.resolve(process.argv[2] || 'dist');
 /* HTML 不做预压缩：它是版本指针，必须实时读取，否则会指向已下线的 hash 资源 */
 const EXT = new Set(['.js', '.css', '.svg', '.json']);
 

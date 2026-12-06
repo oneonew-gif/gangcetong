@@ -64,6 +64,32 @@ test('TTPS B ready; C pending on annual quota', () => {
   assert.equal(find(a, 'ttps').status, 'ready');
 });
 
+/* 回归：服务端落盘时曾把 exploreTalent 存成布尔 true，
+   规则层只认 'yes'，导致「存盘后再算」丢掉高才通路线与对应待办。 */
+test('exploreTalent 的 true 与 "yes" 判定完全等价', () => {
+  const base = { goals: ['work'], residency: 'mainland', nationality: 'CN', jobOffer: 'no' };
+  const asString = { ...base, exploreTalent: 'yes' };
+  const asBoolean = { ...base, exploreTalent: true };
+
+  assert.deepEqual(
+    computePlan(asBoolean).policies.map((r) => r.id),
+    computePlan(asString).policies.map((r) => r.id)
+  );
+  assert.equal(computePlan(asBoolean).policies.some((r) => r.id === 'ttps'), true);
+  assert.deepEqual(todos(asBoolean), todos(asString));
+  assert.equal(todos(asBoolean).includes('work-talent'), true);
+
+  /* 'no' / false / 未填 都不该引出高才通路线与待办 */
+  for (const value of ['no', false, '', undefined]) {
+    const p = { ...base, exploreTalent: value };
+    assert.equal(computePlan(p).policies.some((r) => r.id === 'ttps'), false, `exploreTalent=${String(value)} 不应出现 ttps`);
+    assert.equal(todos(p).includes('work-talent'), false, `exploreTalent=${String(value)} 不应出现 work-talent`);
+  }
+
+  /* 已有 offer 时不追加高才通备选路线 */
+  assert.equal(computePlan({ ...base, jobOffer: 'yes', exploreTalent: true }).policies.some((r) => r.id === 'ttps'), false);
+});
+
 test('permit todos derive only when opted in (permitPlan=add) or legacy permit goal', () => {
   /* 2026-11-21 起不再按居民身份自动生成：用户在第 2 关选择「加入我的计划」才生成 */
   assert.equal(todos({ goals: ['work'], residency: 'mainland', permitHeld: 'no', permitPlan: 'add' }).includes('permit-apply'), true);

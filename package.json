@@ -6,10 +6,11 @@
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite",
     "dev:api": "node server/index.js",
-    "build": "vite build && node scripts/compress.js",
+    "build": "node scripts/build.js",
     "start": "node server/index.js",
+    "start:local": "npm run build && HOST=127.0.0.1 PORT=3001 npm start",
     "test": "node --test"
   },
   "dependencies": {

@@ -5,19 +5,21 @@ import path from 'node:path';
 /* 生产构建：把入口 CSS 内联进 HTML。
    首屏渲染只需一次 HTML 往返，不再串行等待 CSS；HTML 保持 no-cache，静态资源才长缓存。 */
 function inlineEntryCss() {
+  let outDir;
   return {
     name: 'inline-entry-css',
     apply: 'build',
     enforce: 'post',
+    configResolved(config) { outDir = path.resolve(config.root, config.build.outDir); },
     closeBundle() {
-      const htmlPath = path.join('dist', 'index.html');
+      const htmlPath = path.join(outDir, 'index.html');
       if (!fs.existsSync(htmlPath)) return;
       let html = fs.readFileSync(htmlPath, 'utf8');
       const used = [];
       html = html.replace(/<link[^>]+rel="stylesheet"[^>]*>/g, (tag) => {
         const match = tag.match(/href="([^"]+\.css)"/);
         if (!match) return tag;
-        const file = path.join('dist', match[1].replace(/^\//, ''));
+        const file = path.join(outDir, match[1].replace(/^\//, ''));
         if (!fs.existsSync(file)) return tag;
         used.push(file);
         return `<style>${fs.readFileSync(file, 'utf8')}</style>`;
@@ -50,6 +52,10 @@ function devApi() {
 
 export default defineConfig({
   plugins: [devApi(), inlineEntryCss()],
+  /* dev 与 npm start 统一到 localhost:3001：OAuth 的 redirect_uri 固定为 3001，
+     state 存在进程内存、cookie 按 host 隔离，端口或 host 错位都会导致回调不匹配。
+     strictPort 防止端口被占时 Vite 自动跳到 3002 造成同样的错位。 */
+  server: { host: 'localhost', port: 3001, strictPort: true },
   build: {
     outDir: 'dist',
     target: ['es2019', 'safari13'],

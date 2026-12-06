@@ -1,4 +1,5 @@
 import { nationalityLabel } from '../../shared/nationalities.js';
+import { isYes } from '../../shared/answers.js';
 
 export const initial = { goals: [], age:'', location:'', residency:'', nationality:'', hkStatus:'', education:'', nonLocalStudent:'', hkAccredited:'', courseYear:'', graduationDate:'', jobOffer:'', jobRelevant:'', jobDegreeLevel:'', marketSalary:'', localTalentGap:'', experienceYears:'', eligibleUniversity:'', recentBachelor:'', hkBachelor:'', income:'', admissionOffer:'', eligibleCourse:'', sponsor:'', financialProof:'', permitHeld:'', permitEndorsement:'', permitPlan:'', travelFirstVisit:'', travelDays:'', exploreTalent:'' };
 
@@ -45,13 +46,13 @@ export function buildSteps(p) {
   const g = Array.isArray(p.goals) ? p.goals : [];
   if (!g.length) return steps;
   steps.push('basics');
-  /* 证件首问：只要用户不是非内地居民就出现（未答居民身份时按内地口径先作答） */
+  /* 居民身份未选时，证件分段先提示用户选择身份。 */
   if (p.residency !== 'nonmainland') steps.push('permit');
   if (g.includes('study')) steps.push('study');
   if (g.includes('stay')) steps.push('graduate');
   if (g.includes('work')) {
     steps.push('work');
-    if (p.jobOffer !== 'yes' && p.exploreTalent === 'yes') steps.push('talent');
+    if (!isYes(p.jobOffer) && isYes(p.exploreTalent)) steps.push('talent');
   }
   return steps;
 }
@@ -95,7 +96,7 @@ export function validate(step, p) {
   }
   if (step === 'graduate' && p.graduationDate) {
     const date = new Date(`${p.graduationDate}T00:00:00Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.graduationDate) || Number.isNaN(date.getTime()) || date.toISOString().slice(0,10) !== p.graduationDate) return '请按 YYYY-MM-DD 填写有效的毕业日期。';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.graduationDate) || Number.isNaN(date.getTime()) || date.toISOString().slice(0,10) !== p.graduationDate) return '请重新选择有效的毕业日期。';
   }
   if (step === 'work' && p.experienceYears && (Number(p.experienceYears) < 0 || Number(p.experienceYears) > 50)) return '工作经验请输入 0 至 50 年。';
   return '';

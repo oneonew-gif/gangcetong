@@ -1,6 +1,7 @@
 import { policies, verifiedOn } from './policies.js';
 import { nationalityGroupOf } from '../shared/nationalities.js';
 import { todoTemplates } from './content.js';
+import { isYes } from '../shared/answers.js';
 
 /* 状态语义（v2）：
    ready        目前可继续办理
@@ -206,7 +207,7 @@ export function computePlan(profile) {
       goalResults.push({ goalId: 'work', checks: [item('居民身份', 'unknown', '确认居民身份后区分 GEP／ASMTP 路径')], status: 'needs_info', route: '待确认居民身份' });
     }
     /* 无聘用时把高才通作为另一条经核实的备选路径（只在用户填了相关线索或明确探索时评估） */
-    if (p.jobOffer !== 'yes' && (p.exploreTalent === 'yes' || p.income || p.eligibleUniversity)) {
+    if (!isYes(p.jobOffer) && (isYes(p.exploreTalent) || p.income || p.eligibleUniversity)) {
       policyResults.push({ ...policyResult('ttps', p), rank: policyResults.length });
     }
   }

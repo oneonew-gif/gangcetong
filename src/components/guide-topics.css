@@ -1,0 +1,162 @@
+.merged-detail.with-next-guides,
+.guides-page {
+  --ink: var(--ink-2);
+  --brand-800: var(--ink-2);
+  --brand-deep: var(--brand-mid);
+}
+
+.policy-next-guides { margin-top: 24px; color: var(--ink-2); }
+.guide-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; }
+.guide-section-heading h2 { margin: 0; font-size: 20px; color: var(--ink-2); }
+.guide-topic-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.guide-topic-card {
+  position: relative;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 15px 16px;
+}
+/* 整张卡片可点击进入详情：把「查看指引」链接的点击区域铺满卡片（stretched link）。
+   链接本身仍保留，键盘 Tab/Enter 与新标签页打开均正常。
+   注意：承载 ::after 的链接与 .guide-topic-actions 容器都保持 static，
+   ::after 才会相对 .guide-topic-card 定位、真正铺满整卡。 */
+.guide-topic-card .guide-text-link::after { content: ''; position: absolute; inset: 0; }
+/* 按钮浮在铺满层之上，保证「加入计划 / 查看计划 / 撤销加入」仍各自独立可点，不误触发跳转。 */
+.guide-topic-card .guide-action,
+.guide-topic-card .guide-action-group { position: relative; z-index: 1; }
+.guide-topic-card:hover { border-color: var(--line-mint); }
+.guide-topic-card h3, .guide-travel-callout h3 { margin: 0; font-size: 16px; line-height: 1.45; color: var(--ink-2); }
+.guide-topic-phase, .guide-topic-summary, .guide-travel-callout p { margin: 0; }
+.guide-topic-phase { color: var(--brand-link); font-size: 13px; font-weight: 650; }
+.guide-topic-pending { background: var(--warn-soft); border-radius: var(--r-pill); padding: 2px 9px; color: var(--warn); }
+.guide-topic-summary, .guide-travel-callout p, .guide-topic-hero p { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.guide-topic-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 10px; width: 100%; padding-top: 5px; margin-top: auto; }
+.guide-text-link {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 36px;
+  color: var(--brand-link); font-size: 13px; font-weight: 650; text-decoration: none;
+}
+.guide-text-link:hover, .guide-topic-sources a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.guide-action.btn.mint {
+  min-height: 38px; padding: 8px 11px; color: var(--brand-link); border-color: var(--line-mint);
+  background: var(--surface-3); text-decoration: none; white-space: normal; line-height: 1.35;
+}
+.guide-action.btn.mint:hover { color: var(--brand-link); background: #dff0e5; border-color: var(--brand-line); }
+.guide-action.btn.mint.guide-action-primary { background: var(--brand-mid); border-color: var(--brand-mid); color: var(--surface); }
+.guide-action.btn.mint.guide-action-primary:hover { background: var(--brand-link); border-color: var(--brand-link); }
+.guide-action-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.guide-action.btn.mint.guide-action-added { background: #eaf5ee; border-color: var(--brand-line); color: var(--brand-deep); cursor: pointer; }
+.guide-action.btn.mint.guide-action-added:hover:not(:disabled) { background: #dff0e5; border-color: var(--brand-line); color: var(--brand-deep); }
+.guide-action.btn.mint.guide-action-added:disabled { opacity: 0.65; cursor: wait; }
+.guide-travel-callout {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  margin-top: 12px; padding: 13px 15px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-md);
+}
+.guide-travel-callout > div { flex: 1 1 230px; }
+.guide-travel-icon {
+  display: grid; place-items: center; width: 39px; height: 39px; flex: 0 0 39px;
+  background: var(--surface-3); border-radius: var(--r-sm); color: var(--brand-mid);
+}
+.guide-directory-header { margin: 12px 0 15px; }
+.guide-directory-header h1, .guide-topic-hero h1 {
+  color: var(--ink-2); margin: 0; font-size: clamp(26px, 4.2vw, 38px); line-height: 1.35; letter-spacing: var(--track-tight);
+}
+.guide-directory-header p { margin: 4px 0 0; color: var(--muted); }
+.guide-topic-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide-category-link {
+  display: inline-flex; align-items: center; min-height: 39px; padding: 6px 11px; color: var(--brand-link);
+  font-size: 14px; font-weight: 650; border: 1px solid var(--line); border-radius: var(--r-sm); text-decoration: none;
+}
+.guide-category-link:hover, .guide-category-link[aria-current] { background: var(--surface-3); border-color: var(--line-mint); }
+.guide-topic-back { margin-bottom: 10px; }
+.guide-topic-hero { padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+.guide-topic-hero h1 { margin: 6px 0 0; }
+.guide-topic-hero p { margin: 5px 0 0; }
+.guide-topic-detail-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 13px; align-items: stretch; }
+/* 右栏（官方指引）纵向排布，加入按钮贴底，与左侧清单等高 */
+.guide-topic-detail-box { display: flex; flex-direction: column; }
+.guide-topic-detail-box .guide-action { margin-top: auto; align-self: flex-start; }
+.guide-topic-detail-box .guide-action-group { margin-top: auto; }
+.guide-topic-detail-box h2 { margin: 0 0 10px; }
+/* 「办理前核对」统一两列对齐：固定标签列 + 说明列 */
+.guide-topic-checks, .guide-topic-checks dd { margin: 0; }
+.guide-topic-checks > div { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 4px 18px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+.guide-topic-checks > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.guide-topic-checks dt { font-weight: 650; color: var(--ink-2); line-height: 1.6; }
+.guide-topic-checks dd { color: var(--muted); font-size: 14px; line-height: 1.65; }
+.guide-topic-sources { display: grid; gap: 7px; margin: 0 0 13px; padding: 0; list-style: none; }
+.guide-topic-sources a { color: var(--brand-link); text-decoration: none; font-size: 14px; }
+.guide-topic-sources svg { vertical-align: -2px; }
+.original-guides { margin-top: 34px; scroll-margin-top: 18px; }
+.header-has-guides .header-guide-link { color: var(--brand-link); }
+.header-has-guides .header-guide-link:hover,
+.header-has-guides .header-guide-link.current { color: var(--brand-link); border-bottom-color: var(--brand-mid); }
+
+@media (max-width: 800px) {
+  .guide-topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .guide-topic-grid, .guide-topic-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  /* 窄屏两列对齐改为上下排，避免标签列挤压说明 */
+  .guide-topic-checks > div { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 10px 0; }
+  .guide-travel-callout > div { flex-basis: calc(100% - 51px); }
+  .site-header.header-has-guides { height: auto; }
+  .header-has-guides .header-inner { display: grid; grid-template-columns: auto 1fr; padding-block: 7px; gap: 2px 10px; }
+  .header-has-guides .header-right { display: contents; }
+  .header-has-guides .header-tools { justify-self: end; }
+  .header-has-guides .header-nav { grid-column: 1 / -1; justify-content: space-between; gap: 10px; }
+}
+@media (pointer: coarse) {
+  .guide-action.btn.mint, .guide-text-link, .guide-category-link { min-height: 44px; }
+}
+
+.guide-chapter-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.guide-chapter-nav a {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--brand-link);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.guide-chapter-nav a:is(:hover,[aria-current]) { background: var(--surface-3); border-color: var(--brand); }
+.guide-chapter { padding: 0; scroll-margin-top: 18px; }
+.guide-chapter-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 20px; }
+.guide-chapter-head h3 { flex: 1 1 220px; margin: 0; min-width: 0; }
+.guide-chapter-head h3 button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-800);
+  text-align: left;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 650;
+}
+.guide-chapter-head h3 button.interactive-hover:hover { transform: none; box-shadow: none; background: transparent; }
+.guide-chapter-head h3 svg { flex: none; transition: transform 150ms ease-out; }
+.guide-chapter-head [aria-expanded="true"] svg { transform: rotate(180deg); }
+.guide-chapter-body { padding: 18px 20px; border-top: 1px solid var(--line-soft); }
+.guide-chapter-body[hidden] { display: none; }
+.guide-chapter > .inline-error { margin: 0 20px 14px; }
+@media (max-width: 520px) {
+  .guide-chapter-head { padding: 14px; }
+  .guide-chapter-head h3 { flex-basis: 100%; }
+  .guide-chapter-head .guide-action { min-height: 36px; }
+  .guide-chapter-body { padding: 16px 14px; }
+  .guide-chapter-body .guide-cols { grid-template-columns: minmax(0,1fr); }
+  .guide-chapter-body .doc-table :is(th,td) { padding: 7px; overflow-wrap: anywhere; }
+  .guide-chapter-body .office-map-cell { overflow-wrap: normal; }
+}

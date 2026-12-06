@@ -1,6 +1,9 @@
 /* 匿名会话标识：同一浏览器会话内有效；清除浏览器数据即解除与服务端资料的关联。 */
 
+import { isTourPath, tourStorageKey } from './tour.js';
+
 const KEY = 'gct.sid.v1';
+let transientTourId;
 
 function randomId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -12,14 +15,18 @@ function randomId() {
 }
 
 export function getSessionId() {
+  const tour = isTourPath();
+  const key = tourStorageKey(KEY, tour);
   try {
-    let sid = localStorage.getItem(KEY);
+    const storage = tour ? sessionStorage : localStorage;
+    let sid = storage.getItem(key);
     if (!sid || !/^[a-f0-9-]{8,64}$/i.test(sid)) {
       sid = randomId();
-      localStorage.setItem(KEY, sid);
+      storage.setItem(key, sid);
     }
     return sid;
   } catch {
+    if (tour) return (transientTourId ||= randomId());
     /* 隐私模式：无持久会话，服务端记忆不可用，浏览流程不受影响 */
     return '';
   }

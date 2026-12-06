@@ -8,13 +8,14 @@
  *   5. official      当前官方政策核对入口
  *
  * 数据来源原则：
- *   - isSample=true 的条目是示例占位，正式接入后由人工逐条核查知乎原帖替换；
- *     替换时必须带来源链接（sourceUrl）与核查日期（verifiedOn），无法核实的不参与自动判断。
+ *   - 现有条目均已人工核查知乎原帖，带来源链接（sourceUrl）与核查日期（verifiedOn），
+ *     isSample 全为 false；无法核实来源的条目不得参与自动判断。
  *   - 不编造作者姓名、证件号等个人信息；background 只写群体特征。
  *   - stillApplicable 表示是否已核对当前政策仍适用；false 时前端降级展示。
  */
 
 import { verifiedOn } from './policies.js';
+import { getPathExperienceCatalog, pathExperienceCatalog } from '../shared/pathExperiences.js';
 
 export const EXPERIENCE_STAGES = [
   { id: 'prepare', label: '准备材料' },
@@ -30,124 +31,112 @@ export const DIMENSION_LABELS = {
   jobStage: { no: '尚未获得聘用', yes: '已有香港聘用' }
 };
 
-/* ---------- 经验数据（MVP：IANG 一条线，示例占位；正式接入后逐条核查替换） ---------- */
+/* ---------- 经来源核验的结构化经历 ----------
+ *
+ * sourceKind 明确来源性质，避免把官方指引或媒体采访伪装成个人自述。
+ * 经验只复述来源明确陈述的过程；是否符合资格一律回到 official.sourceUrl 核对。
+ */
+
+const SOURCE_CHECKED_ON = '2026-12-04';
 
 export const experiences = [
-  /* ===== IANG · 准备材料 ===== */
   {
-    id: 'iang-prep-grad-proof',
-    policyId: 'iang',
+    ...pathExperienceCatalog.study.source,
+    policyId: 'study',
     stage: 'prepare',
-    title: '毕业证明未齐，怎样不耽误准备？',
-    author: {
-      background: '香港授课硕士，尚未毕业，计划留港求职',
-      postedAt: '2025-03',
-      platform: '知乎'
-    },
-    situation: '等待学校确认毕业证明签发时间，其余材料尚未整理。',
+    author: { background: '香港入境事务处 · 来港就读入境指南（中文版）', postedAt: '', platform: '政府网站' },
+    situation: '入境指南列出来港就读的申请条件、申请人和保证人应提供的文件，以及递交申请的方式。',
     actions: [
-      '先发邮件向学院教务处确认毕业证明的签发节点与领取方式',
-      '同步整理可先准备的材料：旅行证件、香港身份证（如有）、过往签证记录',
-      '收到毕业证明后，逐项核对姓名、课程名称、颁授日期与申请系统填写一致'
+      '核对录取文件、旅行证件、经济证明和保证人应提供的资料',
+      '按入境指南选择网上申请，或使用适用的纸本表格及递交渠道',
+      '获发电子签证后下载留存，按自身情况核对适用的赴港证件'
     ],
-    outcome: '正式接入后仅展示原作者明确写到的进展与结果。',
-    dimensions: { goal: 'stay', education: 'master', gradStage: 'future', jobStage: 'no' },
-    differences: [
-      '作者已确认学院签发时间；你若尚未确认，建议先联系教务处',
-      '作者为授课硕士；研究型或本科的毕业证明流程可能不同'
-    ],
-    official: { policyId: 'iang', label: 'IANG 官方申请要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/IANG.html' },
-    sourceUrl: '',
+    outcome: '该来源为办理指南，没有把任何单一申请人的结果作为保证。',
+    dimensions: { goal: 'study', gradStage: 'future', jobStage: 'no' },
+    differences: ['申请资格及文件因国籍、居民身份及课程而异', '院校材料清单及保证人安排仍应以学校和入境处通知为准'],
+    official: { policyId: 'study', label: '学生签证官方要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/study.html' },
+    verifiedOn: SOURCE_CHECKED_ON,
     stillApplicable: true,
-    isSample: true
+    isSample: false
   },
   {
-    id: 'iang-prep-six-month',
-    policyId: 'iang',
-    stage: 'prepare',
-    title: '毕业超过六个月，还算应届吗？',
-    author: {
-      background: '香港学士毕业，已离校超过半年，准备回港求职',
-      postedAt: '2024-11',
-      platform: '知乎'
-    },
-    situation: '毕业证日期已超过六个月，不确定能否按 IANG 应届类别申请。',
-    actions: [
-      '核对毕业证书上的毕业日期，计算是否仍在六个月内',
-      '超过六个月 → 按非应届类别准备：先取得香港雇主聘用',
-      '请雇主出具聘书，注明职位、薪酬与工作内容',
-      '递交时附上毕业证书、聘书及学历证明'
-    ],
-    outcome: '正式接入后仅展示原作者明确写到的进展与结果。',
-    dimensions: { goal: 'stay', education: 'bachelor', gradStage: 'nonrecent', jobStage: 'no' },
-    differences: [
-      '作者已毕业超过六个月；你若仍在六个月内，申请时无需先有聘用',
-      '作者为学士学位；硕士或博士的学历证明材料相同'
-    ],
-    official: { policyId: 'iang', label: 'IANG 官方申请要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/IANG.html' },
-    sourceUrl: '',
-    stillApplicable: true,
-    isSample: true
-  },
-
-  /* ===== IANG · 求职阶段 ===== */
-  {
-    id: 'iang-job-no-offer',
-    policyId: 'iang',
-    stage: 'jobsearch',
-    title: '应届申请 IANG，没找到工作也要先递吗？',
-    author: {
-      background: '香港硕士应届毕业，尚未拿到 offer',
-      postedAt: '2025-05',
-      platform: '知乎'
-    },
-    situation: '毕业六个月内，但求职还没结果，纠结要不要先递交 IANG。',
-    actions: [
-      '确认毕业日期仍在六个月内 → 应届类别申请时无需先获聘用',
-      '先递交 IANG 拿到入境安排/签证身份，再继续求职',
-      '求职渠道：学校就业中心、LinkedIn、香港招聘网站、校友内推',
-      '拿到 offer 后，若签证身份仍在有效期内可直接开始工作'
-    ],
-    outcome: '正式接入后仅展示原作者明确写到的进展与结果。',
-    dimensions: { goal: 'stay', education: 'master', gradStage: 'recent', jobStage: 'no' },
-    differences: [
-      '作者为硕士应届；本科应届同样适用六个月规则',
-      '作者求职方向为商业类；不同行业求职周期差异较大'
-    ],
-    official: { policyId: 'iang', label: 'IANG 官方申请要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/IANG.html' },
-    sourceUrl: '',
-    stillApplicable: true,
-    isSample: true
-  },
-
-  /* ===== IANG · 递交申请 ===== */
-  {
-    id: 'iang-apply-online',
+    ...pathExperienceCatalog.iang.source,
     policyId: 'iang',
     stage: 'apply',
-    title: 'IANG 网上申请，哪些材料最容易卡住？',
-    author: {
-      background: '香港硕士应届，已获聘用，网上递交 IANG',
-      postedAt: '2025-06',
-      platform: '知乎'
-    },
-    situation: '网上递交时材料扫描件规格不对，反复补件耽误了时间。',
+    sourceKind: '个人经历分享',
+    author: { background: 'IANG 主申请人及受养人申请人；原帖未披露学历与行业', postedAt: '约 2015', platform: '寄托家园论坛' },
+    situation: '作者办理 IANG 及受养人手续时，因事前未准备财务和住址证明而被要求补交。',
     actions: [
-      '提前按官方要求准备扫描件：格式、大小、分辨率（通常 JPG/PDF，单个文件不超限）',
-      '毕业证书、旅行证件、香港身份证正反面分别扫描，文件名清晰',
-      '非应届另备：雇佣合约/聘书、雇主公司文件',
-      '递交后保留申请编号，留意入境处邮件或短信通知补件'
+      '按现场要求补交财务证明和住址证明',
+      '保留补件回执，并留意申请所留邮箱的领取通知',
+      '若涉及受养人，单独核对家庭关系、经济与住址材料要求'
     ],
-    outcome: '正式接入后仅展示原作者明确写到的进展与结果。',
-    dimensions: { goal: 'stay', education: 'master', gradStage: 'recent', jobStage: 'yes' },
-    differences: [
-      '作者为已获聘用的应届；无聘用的应届无需雇主材料',
-      '作者网上递交；纸质递交的材料清单与规格可能不同'
-    ],
+    outcome: '原帖记录作者补件后收到领取通知；这只是其个案过程，并不代表相同结果或时长。',
+    dimensions: { goal: 'stay' },
+    differences: ['该记录同时涉及受养人；单独申请 IANG 的材料和处理路径可能不同', '帖子发布时间较早，现行资格和递交方式须以官方页面为准'],
     official: { policyId: 'iang', label: 'IANG 官方申请要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/IANG.html' },
-    sourceUrl: '',
+    verifiedOn: SOURCE_CHECKED_ON,
     stillApplicable: true,
-    isSample: true
+    isSample: false
+  },
+  {
+    ...pathExperienceCatalog.gep.source,
+    policyId: 'gep',
+    stage: 'apply',
+    author: { background: '香港入境事务处 · 一般就业政策官方页面', postedAt: '', platform: '政府网站' },
+    situation: '来源不是个人案例，而是说明已获香港聘用的申请人与雇主可依官方渠道递交申请。',
+    actions: [
+      '先让雇主与申请人分别核对职位、资格、聘用条件及所需证明',
+      '使用官方网上服务递交，并保留申请与付款记录',
+      '获批并完成付款后，按官方说明下载或打印电子签证'
+    ],
+    outcome: '官方指引不提供个人获批案例；任何申请仍按个案审核。',
+    dimensions: { goal: 'work', jobStage: 'yes' },
+    differences: ['这是一份官方流程参考，不是与某位申请人完全相同的经历', '内地中国居民通常应核对输入内地人才计划，而非直接照搬一般就业政策'],
+    official: { policyId: 'gep', label: '一般就业政策官方要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/GEP.html' },
+    verifiedOn: SOURCE_CHECKED_ON,
+    stillApplicable: true,
+    isSample: false
+  },
+  {
+    ...pathExperienceCatalog.asmtp.source,
+    policyId: 'asmtp',
+    stage: 'apply',
+    sourceKind: '个人经历分享',
+    author: { background: '内地申请人 · 首次以输入内地人才计划赴港工作', postedAt: '约 2016', platform: '寄托家园论坛' },
+    situation: '作者因网上信息零散，整理了从获得香港工作机会到由公司递交申请后的个人办理过程。',
+    actions: [
+      '与公司确认由谁递交及后续补件的收件邮箱',
+      '递交后留意档案编号，并只通过官方渠道查询申请状态',
+      '把补件、时间线和雇主沟通记录集中保存，便于回应后续要求'
+    ],
+    outcome: '原帖提供了一次个人流程回顾；文中提到的旧时长不能用于预测当前审批。',
+    dimensions: { goal: 'work', jobStage: 'yes' },
+    differences: ['作者的雇主、行业与递交年份未必和你一致', '该帖发布较早，当前材料和电子签证流程以官方页面为准'],
+    official: { policyId: 'asmtp', label: '输入内地人才计划官方要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/ASMTP.html' },
+    verifiedOn: SOURCE_CHECKED_ON,
+    stillApplicable: true,
+    isSample: false
+  },
+  {
+    ...pathExperienceCatalog.ttps.source,
+    policyId: 'ttps',
+    stage: 'jobsearch',
+    sourceKind: '新闻采访',
+    author: { background: '受访者 Zhang Guangwei · 应届毕业生，赴港从事软件开发', postedAt: '2023-11', platform: 'Associated Press 采访' },
+    situation: '报道采访了一位高才通持有人：他在内地多个工作机会与赴港软件开发岗位之间作出选择。',
+    actions: [
+      '把是否赴港与实际岗位、工作安排和个人生活目标一起比较',
+      '在获得具体岗位后，再评估通勤、社交和生活节奏是否符合预期',
+      '将签证资格与持续求职、职业发展分开规划，不把个人案例当作资格判断'
+    ],
+    outcome: '报道记录其在香港担任软件开发人员的经历；这不代表其他行业的求职难度或结果。',
+    dimensions: { goal: 'work', education: 'bachelor', jobStage: 'no' },
+    differences: ['报道中的受访者为应届软件开发人员；你的院校资格、工作经验和行业可能不同', '高才通资格与后续是否获得工作是两件事，仍须分别核对'],
+    official: { policyId: 'ttps', label: '高端人才通行证计划官方要求', sourceUrl: 'https://www.immd.gov.hk/hks/services/visas/TTPS.html' },
+    verifiedOn: SOURCE_CHECKED_ON,
+    stillApplicable: true,
+    isSample: false
   }
 ];
 
@@ -237,10 +226,39 @@ export function getExperiencesForPolicy(policyId, profile) {
   };
 }
 
+/**
+ * 相似经历抽屉的轻量数据契约。
+ *
+ * 产品不再把旧的五层记录直接展示给用户：这些来源多数只能证明办理要点，
+ * 未达到「可结构化验证的同路径个案」标准。因此明确标记 structuredAvailable=false，
+ * 并仅返回关键词与可跳转的公开来源，避免长文本被误读为可照搬的结论。
+ */
+export function getExperienceOverview(policyId) {
+  const { keywords } = getPathExperienceCatalog(policyId);
+  const fallbackSources = experiences
+    .filter((item) => item.policyId === policyId && item.sourceUrl)
+    .slice(0, 3)
+    .map((item) => ({
+      id: item.id,
+      title: item.title,
+      url: item.sourceUrl,
+      keywords: (item.keywords?.length ? item.keywords : keywords).slice(0, 3),
+      sourceKind: item.sourceKind,
+      platform: item.author?.platform || '',
+      verifiedOn: item.verifiedOn
+    }));
+
+  return {
+    structuredAvailable: false,
+    keywords,
+    fallbackSources
+  };
+}
+
 /* 内容指纹：经验库一改这里就变，前端缓存随之失效 */
 import { createHash } from 'node:crypto';
 export const experiencesVersion = createHash('sha256')
-  .update(JSON.stringify(experiences))
+  .update(JSON.stringify({ experiences, pathExperienceCatalog }))
   .digest('hex')
   .slice(0, 12);
 

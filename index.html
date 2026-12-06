@@ -53,7 +53,7 @@
   }, true);
   var check = function () {
     if (w.__gctBoot.mounted) return;
-    showBar('页面脚本没能加载成功，下面这些按钮暂时不可用。');
+    showBar('页面加载失败，请刷新重试。');
   };
   if (document.readyState === 'complete') setTimeout(check, 2500);
   else w.addEventListener('load', function () { setTimeout(check, 2500); });
@@ -63,7 +63,7 @@
 <body>
 <noscript><div style="background:#7c2f26;color:#fff;padding:12px 16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;text-align:center">需要启用 JavaScript 才能使用问卷与匹配功能。</div></noscript>
 <!-- 首屏静态骨架：HTML 到达即可阅读，不等待 JS、AI 或政策接口 -->
-<div id="root"><header class="site-header"><div class="header-inner"><span class="brand"><span class="brand-mark"><span></span></span><span>港策通</span></span><div class="header-right"><nav class="header-nav" aria-label="站内导航"><button class="header-link current" type="button">首页</button><button class="header-link" type="button">政策匹配</button><button class="header-link" type="button">我的计划</button></nav></div></div></header><main class="home home-v3"><section class="home-hero"><div class="hero-eyebrow"><span class="hero-dash"></span>香港政策导航<span class="hero-dash"></span></div><h1>看清政策，<br/><em>找到来港的方向。</em></h1><button class="primary home-cta" type="button">开始匹配 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button><div class="hero-path" aria-label="流程：你的情况 → 适用政策 → 下一步"><span class="path-node"><i></i>你的情况</span><span class="path-line"></span><span class="path-node"><i></i>适用政策</span><span class="path-line"></span><span class="path-node"><i></i>下一步</span></div></section><section class="home-second"><h2>让复杂政策，变得更清楚</h2><p>从了解条件，到看清下一步。</p></section></main><footer class="site-footer"><span>港策通 · 根据官方资料进行初步筛选</span><span>最终申请结果以香港入境事务处决定为准</span></footer></div>
+<div id="root"><header class="site-header header-has-guides"><div class="header-inner"><span class="brand"><span class="brand-mark"><span></span></span><span>港策通</span></span><div class="header-right"><nav class="header-nav" aria-label="站内导航"><button class="header-link current" type="button">首页</button><button class="header-link" type="button">政策匹配</button><button class="header-link header-guide-link" type="button">办事指南</button><button class="header-link" type="button">我的计划</button></nav></div></div></header><main class="home home-v3"><section class="home-hero"><div class="hero-eyebrow"><span class="hero-dash"></span>香港政策导航<span class="hero-dash"></span></div><h1>看清政策，<br/><em>找到来港的方向。</em></h1><button class="primary home-cta" type="button">开始匹配 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button><div class="hero-path" aria-label="流程：你的情况 → 适用政策 → 下一步"><span class="path-node"><i></i>你的情况</span><span class="path-line"></span><span class="path-node"><i></i>适用政策</span><span class="path-line"></span><span class="path-node"><i></i>下一步</span></div></section><section class="home-second"><h2>让复杂政策，变得更清楚</h2><p>从了解条件，到看清下一步。</p></section></main><footer class="site-footer"><span>港策通 · 根据官方资料进行初步筛选</span><span>最终申请结果以香港入境事务处决定为准</span></footer></div>
 <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>
